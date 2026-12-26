@@ -1022,6 +1022,7 @@ private:
     SocketHandle udp_ = kInvalidSocket;
     std::thread listenThread_, discoveryThread_, maintThread_, hashThread_;
     void Spawn(std::function<void()> fn);  // detached helper, counted so Stop() can wait for it
+    std::atomic<int> mediaHookBusy_{0};  // (hooks being called right now: SetMediaHook waits for them)
     std::mutex mediaHookM_;  // onMedia / onMediaStreamEnd (SetMediaHooks)
     void CallMedia(uint64_t call, int stream, const uint8_t* data, size_t len);
     void CallMediaEnd(int stream);
@@ -1059,7 +1060,7 @@ private:
     std::atomic<bool> restartMdns_{false}, restartWan_{false};
     // Common path for every discovery mechanism. Returns true when the peer was not known before.
     bool OnDiscovered(const std::string& id, const std::string& name, const std::string& platform, const std::string& ip,
-                      uint16_t port, bool viaMdns);
+                      uint16_t port, bool viaMdns, bool theyAsleep = false);
     Identity identity_;
     Identity account_;
 

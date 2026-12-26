@@ -42,19 +42,30 @@ Engine::Engine() {}
 Engine::~Engine() { Stop(); }
 
 void Engine::SetMediaHooks(std::function<void(uint64_t, int, const uint8_t*, size_t)> media, std::function<void(int)> streamEnd) {
-    std::lock_guard<std::mutex> l(mediaHookM_);
-    onMedia = std::move(media);
-    onMediaStreamEnd = std::move(streamEnd);
+    {
+        std::lock_guard<std::mutex> l(mediaHookM_);
+        onMedia = std::move(media);
+        onMediaStreamEnd = std::move(streamEnd);
+    }
+    for (int i = 0; i < 2000 && mediaHookBusy_.load() > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
+// (after a change, a call of the old hook that's still under way on another thread is waited for: what it uses may go
+// away as soon as this returns)
 void Engine::SetMediaHook(std::function<void(uint64_t, int, const uint8_t*, size_t)> f) {
-    std::lock_guard<std::mutex> l(mediaHookM_);
-    onMedia = std::move(f);
+    {
+        std::lock_guard<std::mutex> l(mediaHookM_);
+        onMedia = std::move(f);
+    }
+    for (int i = 0; i < 2000 && mediaHookBusy_.load() > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 void Engine::SetStreamEndHook(std::function<void(int)> f) {
-    std::lock_guard<std::mutex> l(mediaHookM_);
-    onMediaStreamEnd = std::move(f);
+    {
+        std::lock_guard<std::mutex> l(mediaHookM_);
+        onMediaStreamEnd = std::move(f);
+    }
+    for (int i = 0; i < 2000 && mediaHookBusy_.load() > 0; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
 }
 
 // (a copy is taken under the lock and called outside it: the hook may take the engine lock, and a thread holding
@@ -64,8 +75,12 @@ void Engine::CallMedia(uint64_t call, int stream, const uint8_t* data, size_t le
     {
         std::lock_guard<std::mutex> l(mediaHookM_);
         f = onMedia;
+        if (f) mediaHookBusy_++;
     }
-    if (f) f(call, stream, data, len);
+    if (f) {
+        f(call, stream, data, len);
+        mediaHookBusy_--;
+    }
 }
 
 void Engine::CallMediaEnd(int stream) {
@@ -73,8 +88,12 @@ void Engine::CallMediaEnd(int stream) {
     {
         std::lock_guard<std::mutex> l(mediaHookM_);
         f = onMediaStreamEnd;
+        if (f) mediaHookBusy_++;
     }
-    if (f) f(stream);
+    if (f) {
+        f(stream);
+        mediaHookBusy_--;
+    }
 }
 
 bool Engine::HasMediaHook() {
@@ -96,13 +115,16 @@ bool Engine::Start() {
     if (running_) return true;
     NetInit();
     Load();
+    bool newIdentity = false;
     {
         auto lk = Lock();
         if (settings.deviceId.empty()) {
             settings.deviceId = NewUuid();
+            newIdentity = true;
             MarkDirty();
         }
         if (settings.identitySecret.empty() || !identity_.LoadSeed(settings.identitySecret)) {
+            newIdentity = true;
             identity_.Generate();
             settings.identitySecret = identity_.seedHex;
             MarkDirty();
@@ -165,6 +187,9 @@ bool Engine::Start() {
     shareLinks.log = [](const std::string& m) { fprintf(stderr, "%s\n", m.c_str()); };
     shareLinks.Start(ConfigPath(), (uint16_t)(boundPort + 3));
 
+    // a new device (first start): on the disk before anyone hears of it - killed a second later, it must come back as
+    // the same device, not a stranger with the same name
+    if (newIdentity) Save();
     listenThread_ = std::thread([this] { ListenLoop(); });
     discoveryThread_ = std::thread([this] { DiscoveryLoop(); });
     maintThread_ = std::thread([this] { MaintenanceLoop(); });
@@ -3349,6 +3374,7 @@ void Engine::SendBeacon(const std::string* unicastIp) {
         auto lk = Lock();
         json b = {{"app", kAppId}, {"v", kProtocolVersion}, {"id", settings.deviceId}, {"name", settings.displayName},
                   {"platform", PlatformName()}, {"port", boundPort}};
+        if (lowPower_) b["lp"] = true;  // (asleep: whoever hears this dials it)
         msg = b.dump();
     }
     if (unicastIp) {
@@ -3368,9 +3394,9 @@ void Engine::DiscoveryLoop() {
         bool enabled;
         {
             auto lk = Lock();
-            enabled = settings.discovery && settings.broadcast && BroadcastAllowed() && !lowPower_;  // (asleep: listened for, no beacons)
+            enabled = settings.discovery && settings.broadcast && BroadcastAllowed();
         }
-        if (enabled && SteadyMs() - lastSend >= 2000) {
+        if (enabled && SteadyMs() - lastSend >= (lowPower_ ? 60000 : 2000)) {  // (asleep: once a minute)
             SendBeacon(nullptr);
             lastSend = SteadyMs();
         }
@@ -3385,12 +3411,12 @@ void Engine::DiscoveryLoop() {
         if (b.is_discarded() || b.value("app", "") != kAppId) continue;
         std::string id = b.value("id", "");
         uint16_t port = (uint16_t)b.value("port", (int)kDefaultTcpPort);
-        if (OnDiscovered(id, b.value("name", ""), b.value("platform", ""), ip, port, false)) SendBeacon(&ip);
+        if (OnDiscovered(id, b.value("name", ""), b.value("platform", ""), ip, port, false, b.value("lp", false)) && !lowPower_) SendBeacon(&ip);
     }
 }
 
 bool Engine::OnDiscovered(const std::string& id, const std::string& name, const std::string& platform, const std::string& ip,
-                          uint16_t port, bool viaMdns) {
+                          uint16_t port, bool viaMdns, bool theyAsleep) {
     bool isNew = false, connect = false;
     {
         auto lk = Lock();
@@ -3410,7 +3436,10 @@ bool Engine::OnDiscovered(const std::string& id, const std::string& name, const 
             dit->second.lastPort = port;
         }
         bool busy = connecting_.count(id) || IsConnected(id);
-        if (!blocked && !busy && settings.autoConnect && settings.deviceId < id && SteadyMs() - lastAutoConnect_[id] > 5000) {
+        // (one of the two asleep - a phone with its screen off beacons once a minute and doesn't hear the others: the
+        // one that heard it dials, whichever id is lower)
+        if (!blocked && !busy && settings.autoConnect && (settings.deviceId < id || theyAsleep || lowPower_) &&
+            SteadyMs() - lastAutoConnect_[id] > 5000) {
             lastAutoConnect_[id] = SteadyMs();
             connecting_.insert(id);
             connect = true;

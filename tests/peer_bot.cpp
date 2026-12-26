@@ -38,6 +38,16 @@ void DropTo(E& e, const std::string& d, long) {
     e.Disconnect(d);
 }
 
+// (1.8.7 sets its media hook through SetMediaHook; older versions by assigning it)
+template <class E>
+auto MediaHook(E& e, int) -> decltype(e.SetMediaHook(nullptr), void()) {
+    e.SetMediaHook([](uint64_t, int, const uint8_t*, size_t) { g_media++; });
+}
+template <class E>
+void MediaHook(E& e, long) {
+    e.onMedia = [](uint64_t, int, const uint8_t*, size_t) { g_media++; };
+}
+
 static void Start() {
     MakeDirs(g_cfg);
     json j;
@@ -56,7 +66,7 @@ static void Start() {
     g_e->configDir = g_cfg;
     g_e->localCaps = {"voice"};
     g_e->Start();
-    g_e->SetMediaHook([](uint64_t, int, const uint8_t*, size_t) { g_media++; });
+    MediaHook(*g_e, 0);
 }
 
 static const char* CallStateName(CallState s) {

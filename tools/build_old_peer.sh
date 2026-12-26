@@ -12,14 +12,15 @@ if [ ! -d "$src" ]; then
     git -C "$repo" worktree add --detach "$src" "$tag" >/dev/null 2>&1 || git -C "$repo" archive "$tag" | (mkdir -p "$src" && tar -x -C "$src")
 fi
 cp "$repo/tests/peer_bot.cpp" "$src/tests/peer_bot.cpp"
-if ! grep -q lunashare_peer_bot "$src/CMakeLists.txt"; then
+# (a target of its own name: releases since 1.8.6 have lunashare_peer_bot already, among the tests)
+if ! grep -q lunashare_compat_bot "$src/CMakeLists.txt"; then
     cat >> "$src/CMakeLists.txt" <<'EOF'
-add_executable(lunashare_peer_bot tests/peer_bot.cpp)
-target_link_libraries(lunashare_peer_bot PRIVATE lunashare_core)
+add_executable(lunashare_compat_bot tests/peer_bot.cpp)
+target_link_libraries(lunashare_compat_bot PRIVATE lunashare_core)
 EOF
 fi
 cmake -S "$src" -B "$out/build-$tag" -DCMAKE_BUILD_TYPE=Release -DLUNASHARE_BUILD_APP=OFF -DLUNASHARE_BUILD_TESTS=OFF \
     -DLUNASHARE_BUILD_SERVER=OFF -DLUNASHARE_BUILD_VOICE=OFF -DLUNASHARE_BUILD_VIDEO=OFF -DLUNASHARE_BUILD_PLAYER=OFF \
     -DLUNASHARE_BUILD_TORRENT=OFF -DLUNASHARE_BUILD_EMOJI=OFF "$@" >/dev/null
-cmake --build "$out/build-$tag" --target lunashare_peer_bot -j4 >/dev/null
-echo "$out/build-$tag/lunashare_peer_bot"
+cmake --build "$out/build-$tag" --target lunashare_compat_bot -j4 >/dev/null
+echo "$out/build-$tag/lunashare_compat_bot"

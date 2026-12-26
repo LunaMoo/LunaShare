@@ -475,8 +475,11 @@ static void Act() {
         Do(p.name + (on ? " blocks " : " unblocks ") + g_p[j].name, [&] { e.SetBlocked(g_p[j].acc, on); });
     } else if (k < 90) {  // the network
         int j = Other(i);
-        int what = R(7);
-        if (what == 6) {  // a slow, lossy link between the two for a while (a far relay, a busy mobile network)
+        int what = R(8);
+        if (what == 7) {  // the phone's screen goes off / on (low power: pings once a minute, no beacons)
+            bool on = !e.LowPower();
+            Do(p.name + (on ? "'s screen goes off" : "'s screen comes on"), [&] { e.SetLowPower(on); });
+        } else if (what == 6) {  // a slow, lossy link between the two for a while (a far relay, a busy mobile network)
             int kbs = 16 + R(400), ms = 3000 + R(20000), loss = R(25);
             Do(p.name + "'s link to " + g_p[j].name + " is slow for " + std::to_string(ms / 1000) + " s (" + std::to_string(kbs) +
                    " KB/s, " + std::to_string(loss) + "% of the call's packets lost)",

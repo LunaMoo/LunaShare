@@ -9,8 +9,8 @@
 - **"why?" next to "offline"** in a chat: what LunaShare knows - whether you're connected to your server, when you
   were last connected, whether you blocked them, that Android may have stopped their app to save battery - and what
   happens to what you send meanwhile, with "Try now".
-- **Phones use less battery in the background**: with the screen off there are no LAN beacons, other devices' beacons
-  no longer wake the phone, the server hears from it every 25 s instead of 15, and devices with this version ping it
+- **Phones use less battery in the background**: with the screen off it sends a LAN beacon once a minute instead of every 2 s
+  (whoever hears it dials it), other devices' beacons no longer wake the phone, the server hears from it every 25 s instead of 15, and devices with this version ping it
   once a minute instead of every 5 s (each ping woke the radio). Calls and transfers keep the usual pace; older
   versions are pinged as before.
 - **Long chats stay quick**: messages far from the screen aren't laid out again every frame, and saving reuses each
@@ -23,6 +23,9 @@
 - **Text size** in Appearance: small to largest, on top of what suits the screen (instead of a scale slider).
 - **Longer languages fit**: buttons of a fixed width make their text a little smaller instead of cutting it, and the
   layout, theme and sort lists are as wide as their longest entry.
+- **A device killed in its first second comes back as itself**: a new device's identity is saved before it starts
+  talking to anyone (found by the simulator, which now kills apps and turns phone screens off and on).
+- Changing the media hooks (a call module unloading) waits for a call of the old one still under way.
 - Tests: no data races left in the test code (media callbacks set through locked setters, the account read from a
   locked copy); the reconnecting-call test no longer depends on the machine's speed.
 
