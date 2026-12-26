@@ -91,7 +91,7 @@ void App::DrawAccountSettings(float fieldW, float h, int part) {
         }
         ImGui::PopID();
     }
-    if (ImGui::Button(T("Link another device..."), ImVec2(fieldW > 0 ? fieldW : -1, h))) {
+    if (ui::FitButton(T("Link another device..."), ImVec2(fieldW > 0 ? fieldW : -1, h))) {
         openLinkPick = true;
         linkTarget.clear();
     }
@@ -240,7 +240,7 @@ void App::DrawAccountPopups() {
             std::string err;
             if (eng.RestoreFromPhrase(restoreBuf, &err)) {
                 restoreBuf.clear();
-                infoMessage = T("Account restored. Contacts and conversations come back from your other devices when they connect.");
+                infoMessage = T("Account restored. Your chats come back from your other devices when they connect.");
                 openInfo = true;
                 ImGui::CloseCurrentPopup();
             } else {
@@ -447,7 +447,7 @@ void App::DrawVerifyQrPopup() {
     }
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
-    if (ImGui::Button(T("Close"), ImVec2(mobile ? -1 : side, h))) {
+    if (ui::FitButton(T("Close"), ImVec2(mobile ? -1 : side, h))) {
         Media().CloseScanner();
         ImGui::CloseCurrentPopup();
     }

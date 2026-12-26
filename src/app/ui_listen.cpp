@@ -304,11 +304,11 @@ void App::DrawListenStrip() {
         ImGui::PopTextWrapPos();
         float third = mobile ? (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2) / 3 : 0;
         if (mobile && !musicNowShown) {
-            if (ImGui::Button(T("Shared queue"), ImVec2(third, h))) musicNowShown = true;
+            if (ui::FitButton(T("Shared queue"), ImVec2(third, h))) musicNowShown = true;
             ImGui::SameLine();
         }
         if (!music::Lib().Playlists().empty()) {
-            if (ImGui::Button(T("Add a playlist..."), ImVec2(third, h))) musicListenPlOpen = true;
+            if (ui::FitButton(T("Add a playlist..."), ImVec2(third, h))) musicListenPlOpen = true;
             ImGui::SameLine();
         }
         if (ImGui::Button(eng.listen.host.empty() ? T("End for everyone") : T("Leave"), ImVec2(mobile ? -1 : 0, h))) eng.LeaveListen();
@@ -318,7 +318,7 @@ void App::DrawListenStrip() {
         ImGui::TextUnformatted(TF("%s invites you to listen to music together", Emoji().Display(eng.PeerName(eng.ChatKey(inv->host))).c_str()).c_str());
         ImGui::PopTextWrapPos();
         ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(40, 140, 85, 255));
-        bool go = ImGui::Button(T("Join"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h));
+        bool go = ui::FitButton(T("Join"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h));
         ImGui::PopStyleColor();
         ImGui::SameLine();
         if (ImGui::Button(T("Not now"), ImVec2(mobile ? -1 : 0, h))) {

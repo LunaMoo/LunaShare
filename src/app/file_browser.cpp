@@ -430,7 +430,7 @@ bool FileBrowser::Draw() {
             ImGui::SameLine();
         }
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * (mobile ? 7.5f : 8.5f));
-        if (ImGui::Combo("##sort", &prefs.sort, TItems("Name\0Newest first\0Largest first\0"))) Refresh();
+        if (ui::ComboFit("##sort", &prefs.sort, TItems("Name\0Newest first\0Largest first\0"))) Refresh();
         if (prefs.grid && !mobile) {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7);
@@ -483,12 +483,12 @@ bool FileBrowser::Draw() {
     float footerY0 = ImGui::GetCursorScreenPos().y;
     if (mobile && mode_ == Mode::OpenMulti) {
         float w3 = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x * 2) / 3;
-        if (ImGui::Button(T("Select all"), ImVec2(w3, ui::M().rowH * 0.8f)))
+        if (ui::FitButton(T("Select all"), ImVec2(w3, ui::M().rowH * 0.8f)))
             for (auto& e : entries_)
                 if (!e.isDir) selected_.insert(JoinPath(dir_, e.name));
         ImGui::SameLine();
         ImGui::BeginDisabled(selected_.empty());
-        if (ImGui::Button(T("Clear"), ImVec2(w3, ui::M().rowH * 0.8f))) selected_.clear();
+        if (ui::FitButton(T("Clear"), ImVec2(w3, ui::M().rowH * 0.8f))) selected_.clear();
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
@@ -505,7 +505,7 @@ bool FileBrowser::Draw() {
                                        : ImGui::GetContentRegionAvail().x * 0.5f);
         ImGui::InputTextWithHint("##newfolder", T("New folder name"), &newFolderBuf_);
         ImGui::SameLine();
-        if (ImGui::Button(T("Create folder"), ImVec2(cw, 0)) && !newFolderBuf_.empty()) {
+        if (ui::FitButton(T("Create folder"), ImVec2(cw, 0)) && !newFolderBuf_.empty()) {
             std::string nd = JoinPath(dir_, SanitizeRelativePath(newFolderBuf_));
             if (MakeDirs(nd)) { newFolderBuf_.clear(); Navigate(nd); }
         }

@@ -533,6 +533,7 @@ void App::Frame() {
     DrawStarredPopup();
     DrawPollNewPopup();
     DrawUpdatePopup();
+    DrawMeteredAsk();
     DrawLockSetPopup();
     DrawVerifyQrPopup();
     DrawLockEncPopup();
@@ -770,6 +771,12 @@ std::vector<std::string> App::SortedPeers(bool people) {
     return v;
 }
 
+// a transfer's state for people: "waiting for Wi-Fi" for one held off mobile data
+static const char* TransferStateText(const Transfer& t) {
+    if (t.waitWifi && t.outgoing && t.state == TState::Paused) return T("waiting for Wi-Fi");
+    return T(TStateName(t.state));
+}
+
 void App::SelectPeer(const std::string& peer) {
     if (selectedPeer != peer && selectedPeer != eng.ChatKey(peer)) {
         selMsgs.clear();
@@ -783,9 +790,29 @@ void App::SelectPeer(const std::string& peer) {
     if (!eng.IsConnected(selectedPeer)) eng.ConnectPeer(selectedPeer);
 }
 
-void App::SendFilesUI(const std::string& peer, const std::vector<std::string>& paths) {
+void App::SendFilesUI(const std::string& peer, const std::vector<std::string>& paths, bool asked, bool waitWifi) {
+    // on mobile data, something big: ask first - now, or by itself once on Wi-Fi
+    if (!asked && Bridge().isMetered && Bridge().isMetered()) {
+        int64_t total = 0;
+        for (auto& p : paths) {
+            if (IsDirectory(p)) {
+                std::vector<std::pair<std::string, std::string>> fl;
+                CollectFiles(p, fl);
+                for (auto& f : fl) total += FileSize(f.first);
+            } else {
+                total += FileSize(p);
+            }
+        }
+        if (total > 20 * 1024 * 1024) {
+            meteredPeer = peer;
+            meteredPaths = paths;
+            meteredBytes = total;
+            meteredOpen = true;
+            return;
+        }
+    }
     if (!eng.settings.photosSmaller) {
-        eng.SendPaths(peer, paths);
+        eng.SendPaths(peer, paths, waitWifi);
         return;
     }
     auto isPhoto = [](const std::string& p) {
@@ -794,13 +821,13 @@ void App::SendFilesUI(const std::string& peer, const std::vector<std::string>& p
         return (e == ".jpg" || e == ".jpeg" || e == ".png" || e == ".bmp") && !IsDirectory(p) && FileSize(p) > 700 * 1024;
     };
     if (std::none_of(paths.begin(), paths.end(), isPhoto)) {
-        eng.SendPaths(peer, paths);
+        eng.SendPaths(peer, paths, waitWifi);
         return;
     }
     toasts.push_back({EventType::Info, T("Photos"), T("Making the photos smaller..."), "", 0, 2.0f});
     std::string dir = JoinPath(eng.ConfigPath(), "smaller");
     Engine* e = &eng;
-    std::thread([e, peer, paths, dir, isPhoto] {
+    std::thread([e, peer, paths, dir, isPhoto, waitWifi] {
         std::vector<std::string> out;
         {  // (made-smaller copies from over a month ago: long sent)
             namespace fs = std::filesystem;
@@ -822,8 +849,39 @@ void App::SendFilesUI(const std::string& peer, const std::vector<std::string>& p
             }
             out.push_back(p);  // (not smaller after all, or not a photo: as it is)
         }
-        e->SendPaths(peer, out);
+        e->SendPaths(peer, out, waitWifi);
     }).detach();
+}
+
+// "You're on mobile data": the files now, or held until Wi-Fi (they're in the chat meanwhile, "waiting for Wi-Fi")
+void App::DrawMeteredAsk() {
+    if (meteredOpen) {
+        ImGui::OpenPopup("##metered");
+        meteredOpen = false;
+    }
+    bool mobile = ui::M().mobile;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + vp->WorkSize.y * 0.5f), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(mobile ? vp->WorkSize.x * 0.92f : ImGui::GetFontSize() * 22, 0),
+                                        ImVec2(mobile ? vp->WorkSize.x * 0.92f : ImGui::GetFontSize() * 30, vp->WorkSize.y));
+    if (!ImGui::BeginPopupModal("##metered", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_AlwaysAutoResize)) return;
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted(TF("You're on mobile data. Send %s now?", FormatBytes((double)meteredBytes).c_str()).c_str());
+    ImGui::TextDisabled("%s", T("Or let them wait and go by themselves once you're on Wi-Fi."));
+    ImGui::PopTextWrapPos();
+    float h = mobile ? ui::M().rowH * 0.8f : 0, bw = mobile ? -1 : 0;
+    if (ui::IconTextButton(T("Send now"), ui::Icon::Send, ImVec2(bw, h))) {
+        SendFilesUI(meteredPeer, meteredPaths, true, false);
+        ImGui::CloseCurrentPopup();
+    }
+    if (!mobile) ImGui::SameLine();
+    if (ui::IconTextButton(T("When on Wi-Fi"), ui::Icon::Wifi, ImVec2(bw, h))) {
+        SendFilesUI(meteredPeer, meteredPaths, true, true);
+        ImGui::CloseCurrentPopup();
+    }
+    if (!mobile) ImGui::SameLine();
+    if (ImGui::Button(T("Cancel"), ImVec2(bw, h))) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
 }
 
 void App::OnDrop(const std::vector<std::string>& paths) {
@@ -1225,7 +1283,7 @@ void App::DrawAvatarEditor() {
     ImGui::SliderFloat("##zoom", &avatarZoom, 1.0f, 5.0f, T("Zoom %.1fx"));
     bool ok = t.state == ImageTex::Ready;
     ImGui::BeginDisabled(!ok);
-    if (ImGui::Button(T("Use this picture"), ImVec2(mobile ? box : 0, h))) {
+    if (ui::FitButton(T("Use this picture"), ImVec2(mobile ? box : 0, h))) {
         std::string jpeg, err;
         if (MakeAvatarJpeg(avatarSrc, avatarCx, avatarCy, avatarZoom, jpeg, &err) && eng.SetAvatar(jpeg, &err)) {
             ImGui::CloseCurrentPopup();
@@ -1237,7 +1295,7 @@ void App::DrawAvatarEditor() {
     }
     ImGui::EndDisabled();
     if (!mobile) ImGui::SameLine();
-    if (ImGui::Button(T("Cancel"), ImVec2(mobile ? box : 0, h)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+    if (ui::FitButton(T("Cancel"), ImVec2(mobile ? box : 0, h)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
@@ -1788,6 +1846,67 @@ void App::DrawMobileNav() {
 
 // ============================================================================ chat
 
+// "Why isn't it connected?": what this device knows about it - my own connection, when we last were, whether I blocked
+// it, what its system tends to do in the background - and what happens to what I send meanwhile
+void App::DrawWhyOffline() {
+    bool mobile = ui::M().mobile;
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowSizeConstraints(ImVec2(mobile ? vp->WorkSize.x * 0.92f : ImGui::GetFontSize() * 24, 0),
+                                        ImVec2(mobile ? vp->WorkSize.x * 0.92f : ImGui::GetFontSize() * 32, vp->WorkSize.y * 0.85f));
+    if (!ImGui::BeginPopup("##whyoffline")) return;
+    const std::string& peer = whyPeer;
+    // the device of theirs seen last (a person may have several)
+    std::vector<std::string> devs = Engine::IsContactKey(peer) ? eng.DevicesOf(peer) : std::vector<std::string>{peer};
+    const KnownDevice* last = nullptr;
+    bool anyBlocked = false;
+    for (auto& id : devs) {
+        auto it = eng.devices.find(id);
+        if (it == eng.devices.end()) continue;
+        if (it->second.blocked) anyBlocked = true;
+        if (!last || it->second.lastSeen > last->lastSeen) last = &it->second;
+    }
+    if (Engine::IsContactKey(peer))  // (DevicesOf leaves blocked ones out)
+        for (auto& [id, d] : eng.devices)
+            if (d.blocked && "@" + d.accountPub == peer) anyBlocked = true;
+    std::string wan = eng.WanStatus();
+    bool server = wan.rfind("connected", 0) == 0;
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted(TF("Why isn't %s connected?", Emoji().Display(eng.PeerName(peer)).c_str()).c_str());
+    ImGui::Separator();
+    auto line = [](const std::string& t) {
+        ImGui::Bullet();
+        ImGui::TextUnformatted(t.c_str());
+    };
+    if (anyBlocked) line(T("You blocked them: nothing goes either way until you unblock them (Device details)."));
+    if (wan == "off") line(T("No server is set: you only reach devices on the same network as you. Add your server in Settings to reach them anywhere."));
+    else if (!server) line(TF("You aren't connected to your server right now (%s): you reach only devices on this network until it comes back.", wan.c_str()));
+    else line(T("Your server doesn't see them either, so their LunaShare isn't running or has no internet."));
+    if (last && last->lastSeen > 0) {
+        int64_t ago = (NowMs() - last->lastSeen) / 60000;
+        std::string when = ago < 2 ? std::string(T("a moment ago")) : ago < 120 ? TF("%d minutes ago", (int)ago)
+                           : ago < 48 * 60                                     ? TF("%d hours ago", (int)(ago / 60))
+                                                                               : TF("%d days ago", (int)(ago / 1440));
+        line(TF("You were last connected %s (%s).", when.c_str(), FormatTime(last->lastSeen).c_str()));
+        if (last->platform == "Android" && ago >= 30)
+            line(T("On Android, battery saving may stop LunaShare in the background. It comes back when they open it - on their phone, allow LunaShare to run in the background (battery: unrestricted)."));
+        else if (ago >= 30) line(T("Their device may be off or asleep, or LunaShare there is closed."));
+    } else {
+        line(T("You haven't been connected to them yet: both devices need LunaShare open at the same time once."));
+    }
+    line(server ? T("Messages wait on your server (up to 10 days) and arrive when they're back; files start when you're both online.")
+                : T("Messages and files wait on this device and go when you're both online."));
+    ImGui::PopTextWrapPos();
+    ImGui::Separator();
+    float h = mobile ? ui::M().rowH * 0.8f : 0, bw = mobile ? -1 : 0;
+    if (ui::IconTextButton(T("Try now"), ui::Icon::Retry, ImVec2(bw, h))) {
+        for (auto& id : devs) eng.ConnectPeer(id);
+        ImGui::CloseCurrentPopup();
+    }
+    if (!mobile) ImGui::SameLine();
+    if (ImGui::Button(T("Close"), ImVec2(bw, h))) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+}
+
 void App::DrawChat(const std::string& peer) {
     bool mobile = ui::M().mobile;
     bool connected = eng.IsConnected(peer);
@@ -1836,8 +1955,17 @@ void App::DrawChat(const std::string& peer) {
         ImGui::TextWrapped("%s", t.c_str());
         ImGui::PopStyleColor();
     }
-    else if (eng.WanStatus().rfind("connected", 0) == 0) g_connWaitSince.erase(peer), ImGui::TextDisabled("%s", T("offline - messages wait on your server, files are queued"));
-    else g_connWaitSince.erase(peer), ImGui::TextDisabled("%s", T("offline - messages and files are queued"));
+    else {
+        g_connWaitSince.erase(peer);
+        ImGui::TextDisabled("%s", eng.WanStatus().rfind("connected", 0) == 0 ? T("offline - messages wait on your server, files are queued")
+                                                                             : T("offline - messages and files are queued"));
+        ImGui::SameLine();
+        if (ui::LinkText(T("why?"))) {  // (what's known about it, in plain words, and what to try)
+            whyPeer = peer;
+            ImGui::OpenPopup("##whyoffline");
+        }
+        DrawWhyOffline();
+    }
     if (auto cvt = eng.chats.find(peer); cvt != eng.chats.end() && cvt->second.ttl > 0) {  // disappearing
         ImGui::SameLine();
         int t = cvt->second.ttl;
@@ -2319,11 +2447,11 @@ void App::DrawDeleteConfirm(const std::string& peer) {
     };
     if (deleteEveryoneOk) {
         ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(190, 60, 60, 255));
-        if (ImGui::Button(T("Delete for everyone"), ImVec2(w, h))) { eng.DeleteMessages(peer, deleteMids, true); done(); }
+        if (ui::FitButton(T("Delete for everyone"), ImVec2(w, h))) { eng.DeleteMessages(peer, deleteMids, true); done(); }
         ImGui::PopStyleColor();
     }
-    if (ImGui::Button(T("Delete for me"), ImVec2(w, h))) { eng.DeleteMessages(peer, deleteMids, false); done(); }
-    if (ImGui::Button(T("Cancel"), ImVec2(w, h)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) { deleteMids.clear(); ImGui::CloseCurrentPopup(); }
+    if (ui::FitButton(T("Delete for me"), ImVec2(w, h))) { eng.DeleteMessages(peer, deleteMids, false); done(); }
+    if (ui::FitButton(T("Cancel"), ImVec2(w, h)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) { deleteMids.clear(); ImGui::CloseCurrentPopup(); }
     ImGui::EndPopup();
 }
 
@@ -2441,8 +2569,35 @@ void App::DrawMessages(const std::string& peer) {
         devLabels = !eng.MyOtherDevices().empty();
         for (auto& x : cv.messages) devLabels |= !x.fromDev.empty();
     }
+    // A long chat: what's far from the screen isn't laid out again each frame - its height (measured when it was last
+    // on the screen) is only stepped over. Tens of thousands of messages then cost no more than the ones in view.
+    if (msgHPeer != peer || msgHW != avail) {
+        msgH.clear();
+        msgHPeer = peer;
+        msgHW = avail;
+    }
+    float scrollY = ImGui::GetScrollY(), winH = ImGui::GetWindowHeight();
+    struct Measure {  // (at the end of each message, however it ends: its height, for the frames when it's far away)
+        std::unordered_map<std::string, float>& map;
+        const std::string& mid;
+        float y0;
+        ~Measure() { map[mid] = ImGui::GetCursorPosY() - y0; }
+    };
     for (int i = 0; i < (int)cv.messages.size(); i++) {
         ChatMessage& m = cv.messages[(size_t)i];
+        {
+            float y0 = ImGui::GetCursorPosY();
+            auto h = msgH.find(m.mid);
+            if (h != msgH.end() && h->second > 0 && m.mid != searchJump && m.mid != newMarkMid && m.mid != searchFlash &&
+                (y0 + h->second < scrollY - winH || y0 > scrollY + winH * 2)) {
+                lastDay = m.ts / 86400000;
+                float sp = ImGui::GetStyle().ItemSpacing.y;  // (an empty item: the window still knows how tall it all is)
+                ImGui::SetCursorPosY(y0 + h->second - sp);
+                ImGui::Dummy(ImVec2(0.0f, 0.0f));
+                continue;
+            }
+        }
+        Measure measure{msgH, m.mid, ImGui::GetCursorPosY()};
         ImGui::PushID(m.mid.c_str());
         if (!searchJump.empty() && m.mid == searchJump) {  // (a search result: here, lit up for a moment)
             ImGui::SetScrollHereY(0.3f);
@@ -3062,7 +3217,7 @@ void App::DrawBatchCard(const std::string& peer, const ChatMessage& m, float wid
         return;
     }
     ImGui::TextDisabled("%s  -  %s", TF(m.outgoing ? "Sending %s" : "Receiving %s", FormatBytes((double)total).c_str()).c_str(),
-                        items.size() > 1 ? TF("%d files", (int)items.size()).c_str() : T(TStateName(items[0]->state)));
+                        items.size() > 1 ? TF("%d files", (int)items.size()).c_str() : TransferStateText(*items[0]));
     DrawThumbnails(peer, items, width);
     DrawAudioItems(items, width);
     // progress
@@ -3159,7 +3314,7 @@ void App::DrawBatchCard(const std::string& peer, const ChatMessage& m, float wid
                 ImGui::TextUnformatted(t->rel.c_str());
                 ImGui::PopTextWrapPos();
                 float frac = t->size ? (float)((double)(t->state == TState::Completed ? t->size : t->done.load()) / (double)t->size) : (t->state == TState::Completed ? 1.f : 0.f);
-                snprintf(buf, sizeof(buf), "%s  %s", T(TStateName(t->state)), FormatBytes((double)t->size).c_str());
+                snprintf(buf, sizeof(buf), "%s  %s", TransferStateText(*t), FormatBytes((double)t->size).c_str());
                 ui::ProgressBarText(frac, buf, ImVec2(width - (ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x) * 2, 0), StateColor(t->state));
                 ImGui::SameLine();
                 DrawTransferActions(t);
@@ -3216,7 +3371,7 @@ void App::DrawTransferRow(const std::shared_ptr<Transfer>& t, bool compact) {
     else if (t->state == TState::Hashing || (t->state == TState::Verifying && !t->outgoing))
         snprintf(buf, sizeof(buf), "%s SHA-256 %.0f%%", t->state == TState::Hashing ? "Hashing" : "Verifying", frac * 100);
     else
-        snprintf(buf, sizeof(buf), "%s  %.1f%%  %s", T(TStateName(t->state)), frac * 100, FormatBytes((double)t->size).c_str());
+        snprintf(buf, sizeof(buf), "%s  %.1f%%  %s", TransferStateText(*t), frac * 100, FormatBytes((double)t->size).c_str());
     float actionsW = (ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x) * 2;
     if (compact) {
         ImGui::TextUnformatted(t->rel.c_str());
@@ -4907,7 +5062,7 @@ void App::DrawCameraPanel() {
     ImGui::TextDisabled(T("Voice: %d kbps, %.1f%% lost, %d ms delay"), ast.bitrate_kbps, ast.loss_percent, ast.buffered_ms);
     ImGui::PopTextWrapPos();
     if (!Media().CameraOn()) {
-        if (mobile && ImGui::Button(T("Close"), ImVec2(w, h))) camPanel = false;
+        if (mobile && ui::FitButton(T("Close"), ImVec2(w, h))) camPanel = false;
         ImGui::End();
         return;
     }
@@ -5058,7 +5213,7 @@ void App::DrawCameraPanel() {
         ImGui::TextDisabled("%s", rt.c_str());
         ImGui::PopTextWrapPos();
     }
-    if (mobile && ImGui::Button(T("Close"), ImVec2(w, h))) camPanel = false;
+    if (mobile && ui::FitButton(T("Close"), ImVec2(w, h))) camPanel = false;
     ImGui::End();
 }
 

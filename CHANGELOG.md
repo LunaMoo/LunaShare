@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+- **Update with one click** (Windows, Linux, Android): "Update now" downloads the new version, checks it against the
+  SHA-256 GitHub keeps for it, and puts it in place - on a computer the app starts again with it, on Android the
+  system's installer opens (chats and settings stay). Where the app can't change its own files (installed for all
+  users), the download page opens as before.
+- **"why?" next to "offline"** in a chat: what LunaShare knows - whether you're connected to your server, when you
+  were last connected, whether you blocked them, that Android may have stopped their app to save battery - and what
+  happens to what you send meanwhile, with "Try now".
+- **Phones use less battery in the background**: with the screen off there are no LAN beacons, other devices' beacons
+  no longer wake the phone, the server hears from it every 25 s instead of 15, and devices with this version ping it
+  once a minute instead of every 5 s (each ping woke the radio). Calls and transfers keep the usual pace; older
+  versions are pinged as before.
+- **Long chats stay quick**: messages far from the screen aren't laid out again every frame, and saving reuses each
+  unchanged message (50,000 messages: a save went from ~250 ms to ~45 ms, mostly outside the lock the network uses).
+- **On mobile data, big sends ask first** (over 20 MB): send now, or "When on Wi-Fi" - they wait, shown as "waiting for
+  Wi-Fi", and go by themselves on another network.
+- **A new phone gets all your chats**: restored from the recovery phrase or a backup, it asks your other devices for
+  every chat as soon as one connects. Settings - My devices has "Bring my chats from my other devices" (linking brings
+  the newest 2,000 per chat; this brings the rest).
+- **Text size** in Appearance: small to largest, on top of what suits the screen (instead of a scale slider).
+- **Longer languages fit**: buttons of a fixed width make their text a little smaller instead of cutting it, and the
+  layout, theme and sort lists are as wide as their longest entry.
+- Tests: no data races left in the test code (media callbacks set through locked setters, the account read from a
+  locked copy); the reconnecting-call test no longer depends on the machine's speed.
+
 ## 1.8.6
 
 - **Message sounds**: a light blip when you send, "pop-ding" when a message comes (softer in the chat that's open), none

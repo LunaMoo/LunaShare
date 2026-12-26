@@ -1,6 +1,7 @@
 // Settings, in categories: a column of them on the left (desktop) or a list that opens a page each (phone), and a
 // search over every option. The options themselves are the same as before; only where they live changed.
 // SPDX-License-Identifier: GPL-3.0-only
+#include <cmath>
 #include <SDL.h>
 
 #include <algorithm>
@@ -438,6 +439,13 @@ void App::SettingsCategory(int cat, float fieldW, float h, bool& changed) {
         case kSync:
             SettingsSection("My devices", T("Your phone and computer linked to your account (Profile & account > Link another device...)."));
             DrawAccountSettings(fieldW, h, 1);
+            if (!eng.MyOtherDevices().empty()) {  // (a new device, or one that lost its history: everything from the others)
+                if (ui::IconTextButton(T("Bring my chats from my other devices"), Icon::Down, ImVec2(bw, h))) {
+                    int n = eng.AskAllHistory();
+                    infoMessage = n ? T("Your chats are on their way - they appear as they come.") : T("None of your other devices is connected right now.");
+                    openInfo = true;
+                }
+            }
             break;
         case kConnections: {
             SettingsSection("In the background");
@@ -619,23 +627,31 @@ void App::SettingsCategory(int cat, float fieldW, float h, bool& changed) {
             SettingsSection("Appearance");
             int layout = (int)edit.layout;
             ImGui::SetNextItemWidth(fieldW);
-            if (ImGui::Combo("##layout", &layout, TItems("Layout: automatic\0Layout: desktop\0Layout: phone (vertical, big buttons)\0"))) {
+            if (ui::ComboFit("##layout", &layout, TItems("Layout: automatic\0Layout: desktop\0Layout: phone (vertical, big buttons)\0"))) {
                 edit.layout = (UiLayout)layout;
                 changed = true;
                 styleGeneration++;
             }
-            ImGui::SetNextItemWidth(fieldW);
-            float sc = edit.uiScale <= 0 ? 0.0f : edit.uiScale;
-            if (ImGui::SliderFloat("##scale", &sc, 0.0f, 3.0f, sc < 0.5f ? T("UI scale: automatic") : T("UI scale: %.2fx"))) {
-                edit.uiScale = sc < 0.5f ? 0.0f : sc;
-                editDirty = true;
+            {  // text size: steps on top of what suits the screen (a scale set by hand before: "custom" until changed)
+                static const float zooms[] = {0.85f, 1.0f, 1.15f, 1.3f, 1.5f};
+                int cur = 1;
+                for (int i = 0; i < 5; i++)
+                    if (std::fabs(edit.textZoom - zooms[i]) < 0.01f) cur = i;
+                if (edit.uiScale > 0) cur = 5;
+                std::string items = std::string(T("Text size: small")) + '\0' + T("Text size: normal") + '\0' + T("Text size: large") + '\0' +
+                                    T("Text size: larger") + '\0' + T("Text size: largest") + '\0';
+                if (edit.uiScale > 0) items += TF("Text size: custom (%.2fx)", edit.uiScale) + '\0';
+                items += '\0';
+                ImGui::SetNextItemWidth(fieldW);
+                if (ui::ComboFit("##textsize", &cur, items.c_str()) && cur < 5) {
+                    edit.textZoom = zooms[cur];
+                    edit.uiScale = 0;
+                    changed = true;
+                    styleGeneration++;
+                }
             }
-            if (ImGui::IsItemDeactivatedAfterEdit()) {
-                changed = true;
-                styleGeneration++;
-            }
             ImGui::SetNextItemWidth(fieldW);
-            if (ImGui::Combo("##theme", &edit.theme, TItems("Theme: dark\0Theme: light\0Theme: classic\0Theme: twilight\0Theme: moonlight\0"))) {
+            if (ui::ComboFit("##theme", &edit.theme, TItems("Theme: dark\0Theme: light\0Theme: classic\0Theme: twilight\0Theme: moonlight\0"))) {
                 changed = true;
                 styleGeneration++;
             }

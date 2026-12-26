@@ -538,6 +538,7 @@ static int RunScreen(int argc, char** argv) {
             char* base = SDL_GetBasePath();
             if (base) { ls::SetConfigDirOverride(ls::JoinPath(base, "LunaShareData")); SDL_free(base); }
         } else if (a == "--send") openSend = true;
+        else if (a == "--after-update" && i + 1 < argc) UpdateWaitForOld(argv[++i]);  // (the old version closing)
         else if (a.size() > 2 && a.compare(0, 2, "--") == 0) continue;
         else if (a.compare(0, 7, "file://") == 0) {  // (desktops hand files over as addresses: back to a path)
             std::string p = a.substr(7), out;
@@ -558,6 +559,7 @@ static int RunScreen(int argc, char** argv) {
         return 0;
     }
     owner = true;
+    UpdateCleanup();
     if (!ls::IsMobilePlatform()) instance::ClearRequests(ls::ConfigDir());
     SDL_SetHint(SDL_HINT_IME_SHOW_UI, "1");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
@@ -866,6 +868,8 @@ static int RunScreen(int argc, char** argv) {
                 case SDL_APP_WILLENTERBACKGROUND:
                 case SDL_APP_DIDENTERBACKGROUND:
                     notify::SetBackground(true);  // engine keeps running (background service); notifications from now on
+                    engine.SetLowPower(true);     // (pings once a minute, no LAN beacons: the phone sleeps more)
+                    if (ls::Bridge().multicastLock) ls::Bridge().multicastLock(false);
 #if defined(__ANDROID__)
                     if (Player().Playing()) Player().Pause();  // (a movie / chat video; music plays on)
 #endif
@@ -873,6 +877,8 @@ static int RunScreen(int argc, char** argv) {
                 case SDL_APP_WILLENTERFOREGROUND:
                 case SDL_APP_DIDENTERFOREGROUND:
                     notify::SetBackground(false);
+                    engine.SetLowPower(false);
+                    if (ls::Bridge().multicastLock) ls::Bridge().multicastLock(true);
                     break;
                 default: break;
             }
@@ -916,7 +922,7 @@ static int RunScreen(int argc, char** argv) {
 
         // ---- style (DPI / user scale / theme / layout changes)
         ls::Settings s = engine.GetSettings();
-        float scale = s.uiScale > 0 ? s.uiScale : DetectScale(window);
+        float scale = s.uiScale > 0 ? s.uiScale : DetectScale(window) * s.textZoom;  // ("Text size" on top of the automatic one)
         bool mobile = s.layout == ls::UiLayout::Mobile || (s.layout == ls::UiLayout::Auto && ls::IsMobilePlatform());
         if (s.layout == ls::UiLayout::Auto && !ls::IsMobilePlatform()) {
             int ww, wh;
@@ -1145,6 +1151,7 @@ static int RunScreen(int argc, char** argv) {
     SDL_GL_DeleteContext(gl);
     SDL_DestroyWindow(window);
     SDL_Quit();
+    UpdateRestartIfReady();
     return 0;
 }
 

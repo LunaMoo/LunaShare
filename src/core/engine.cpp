@@ -47,6 +47,16 @@ void Engine::SetMediaHooks(std::function<void(uint64_t, int, const uint8_t*, siz
     onMediaStreamEnd = std::move(streamEnd);
 }
 
+void Engine::SetMediaHook(std::function<void(uint64_t, int, const uint8_t*, size_t)> f) {
+    std::lock_guard<std::mutex> l(mediaHookM_);
+    onMedia = std::move(f);
+}
+
+void Engine::SetStreamEndHook(std::function<void(int)> f) {
+    std::lock_guard<std::mutex> l(mediaHookM_);
+    onMediaStreamEnd = std::move(f);
+}
+
 // (a copy is taken under the lock and called outside it: the hook may take the engine lock, and a thread holding
 // that may be waiting here)
 void Engine::CallMedia(uint64_t call, int stream, const uint8_t* data, size_t len) {
@@ -100,11 +110,13 @@ bool Engine::Start() {
         // every device has an account; older installs get one now, with this device as its only member
         if (settings.accountSecret.empty() || !account_.LoadSeed(settings.accountSecret)) {
             account_.Generate();
+            AccountChanged();
             settings.accountSecret = account_.seedHex;
             settings.accountDevices.clear();
             settings.accountVer = 0;
             MarkDirty();
         }
+        AccountChanged();
         {
             bool self = false;
             for (auto& d : settings.accountDevices) self |= d.id == settings.deviceId && d.pub == identity_.PubHex();
@@ -424,6 +436,7 @@ void Engine::SetHistoryEncryption(const std::string& pin) {
 
 void Engine::Save() {
     json js, jh, jt;
+    std::string chatsJson;  // (history.json's "chats", put together from the messages' kept JSON)
     std::vector<AckLater> acks;  // (what's written below includes these messages: now they may be acknowledged)
     {
         auto lk = Lock();
@@ -444,14 +457,37 @@ void Engine::Save() {
             gj["left"] = g.left;
             js["groups"].push_back(gj);
         }
-        jh["chats"] = json::object();
+        // the messages: each one's JSON kept from the last save while it's unchanged (its fingerprint) - a long history
+        // costs a pass over it, not building it all again (50,000 messages: ~10 ms instead of ~250, under this lock)
+        chatsJson.reserve(1 << 20);
+        chatsJson = "{";
         if (settings.keepHistory) {
+            uint32_t gen = ++msgJsonGen_;
+            bool firstChat = true;
             for (auto& [peer, cv] : chats) {
-                json arr = json::array();
-                for (auto& m : cv.messages) arr.push_back(ToJson(m));
-                jh["chats"][peer] = arr;
+                chatsJson += firstChat ? "" : ",";
+                firstChat = false;
+                chatsJson += json(peer).dump(-1, ' ', false, json::error_handler_t::replace);
+                chatsJson += ":[";
+                for (size_t i = 0; i < cv.messages.size(); i++) {
+                    const ChatMessage& m = cv.messages[i];
+                    uint64_t fp = MessageFingerprint(m);
+                    auto& c = msgJson_[m.mid];
+                    if (c.fp != fp || c.json.empty()) {
+                        c.fp = fp;
+                        c.json = ToJson(m).dump(-1, ' ', false, json::error_handler_t::replace);
+                    }
+                    c.gen = gen;
+                    if (i) chatsJson += ',';
+                    chatsJson += c.json;
+                }
+                chatsJson += ']';
             }
+            for (auto it = msgJson_.begin(); it != msgJson_.end();) it = it->second.gen != gen ? msgJson_.erase(it) : std::next(it);
+        } else {
+            msgJson_.clear();
         }
+        chatsJson += '}';
         jh["ttl"] = json::object();
         for (auto& [peer, cv] : chats)
             if (cv.ttlTs) jh["ttl"][peer] = {cv.ttl, cv.ttlTs};
@@ -483,16 +519,21 @@ void Engine::Save() {
         histPub = settings.histPub;
         histLocked = historyLocked_;
     }
+    // history.json: {"chats": <the messages>, <the rest>} - compact (it's the big one)
+    std::string hist = jh.dump(-1, ' ', false, json::error_handler_t::replace);
+    hist = "{\"chats\":" + chatsJson + (hist.size() > 2 ? "," + hist.substr(1) : std::string("}"));
+    chatsJson.clear();
+    chatsJson.shrink_to_fit();
     if (histPub.empty()) {
-        if (SaveJsonFile(JoinPath(dir, "history.json"), jh)) {
+        if (SaveFileAtomic(JoinPath(dir, "history.json"), hist)) {
             RemoveFile(JoinPath(dir, "history.enc"));
             for (auto& de : ListDir(dir))
                 if (de.name.rfind("history-new", 0) == 0) RemoveFile(JoinPath(dir, de.name));
         }
     } else if (histLocked) {
         // (only what came since the start: the rest is in history.enc, merged when it's opened)
-        SaveFileAtomic(JoinPath(dir, "history-new.enc"), HistorySeal(histPub, jh.dump(-1, ' ', false, json::error_handler_t::replace)));
-    } else if (SaveFileAtomic(JoinPath(dir, "history.enc"), HistorySeal(histPub, jh.dump(-1, ' ', false, json::error_handler_t::replace)))) {
+        SaveFileAtomic(JoinPath(dir, "history-new.enc"), HistorySeal(histPub, hist));
+    } else if (SaveFileAtomic(JoinPath(dir, "history.enc"), HistorySeal(histPub, hist))) {
         RemoveFile(JoinPath(dir, "history.json"));
         for (auto& de : ListDir(dir))
             if (de.name.rfind("history-new", 0) == 0) RemoveFile(JoinPath(dir, de.name));
@@ -973,6 +1014,7 @@ bool Engine::AdoptAccount(const json& p, const std::string& fromDevice, bool req
     // this device: never "removed" when the owner restores it on purpose
     removed.erase(std::remove(removed.begin(), removed.end(), settings.deviceId), removed.end());
     account_.LoadSeed(p.value("secret", ""));
+    AccountChanged();
     settings.accountSecret = account_.seedHex;
     settings.accountDevices = list;
     settings.accountRemoved = removed;
@@ -1068,6 +1110,7 @@ void Engine::HandleLinkGrant(const std::shared_ptr<Connection>& c, const json& j
 
 void Engine::LeaveAccount() {
     account_.Generate();
+    AccountChanged();
     settings.accountSecret = account_.seedHex;
     settings.accountDevices = {{settings.deviceId, identity_.PubHex()}};
     settings.accountRemoved.clear();
@@ -1213,6 +1256,7 @@ bool Engine::RestoreFromPhrase(const std::string& phrase, std::string* err) {
     json p = {{"secret", seed}, {"name", settings.displayName}};
     if (!AdoptAccount(p, "", false, err)) return false;
     settings.accountBackedUp = true;
+    settings.historyFromMine = true;  // (the phrase has no messages: my other devices send them as they connect)
     return true;
 }
 
@@ -1256,6 +1300,7 @@ bool Engine::RestoreBackup(const std::string& path, const std::string& password,
     auto lk = Lock();
     if (!AdoptAccount(p, "", false, err)) return false;
     settings.accountBackedUp = true;
+    settings.historyFromMine = true;  // (a backup has the newest 2,000 per chat: my other devices fill in the rest)
     return true;
 }
 
@@ -1555,7 +1600,7 @@ void Engine::AdoptSocket(SocketHandle s, Transport t, const std::string& addr, b
             loudAddrs_.erase(c->addr);
             hello = {{"app", kAppId}, {"proto", kProtocolVersion}, {"id", settings.deviceId}, {"name", settings.displayName},
                      {"user", UserName()}, {"host", HostName()}, {"platform", PlatformName()}, {"macs", MacAddresses()},
-                     {"tcpPort", boundPort}, {"pub", identity_.PubHex()}, {"sig", c->sec->Sign(identity_)}, {"caps", localCaps},
+                     {"tcpPort", boundPort}, {"pub", identity_.PubHex()}, {"sig", c->sec->Sign(identity_)}, {"caps", HelloCaps()},
                      {"pv", settings.profileVer}, {"avh", settings.avatarHash},
                      {"acc", account_.PubHex()}, {"acs", accountCert_}, {"av", settings.accountVer}, {"ver", appVersion}};
         }
@@ -1704,6 +1749,21 @@ void Engine::StallConnectionTo(const std::string& peer, int ms) {
     auto lk = Lock();
     for (auto& c : conns)
         if (c->peerId == peer) c->testStallUntil = SteadyMs() + ms;
+}
+
+json Engine::HelloCaps() {
+    json caps = localCaps;
+    caps.push_back("idle");  // (Msg::Idle understood)
+    return caps;
+}
+
+void Engine::SetLowPower(bool on) {
+    if (lowPower_.exchange(on) == on) return;
+    wan_.SetLowPower(on);
+    auto lk = Lock();
+    for (auto& c : conns)
+        if (c->ready && !c->closed && !c->mailbox && std::find(c->caps.begin(), c->caps.end(), "idle") != c->caps.end())
+            Queue(c, Msg::Idle, {{"on", on}});
 }
 
 void Engine::SlowConnectionTo(const std::string& peer, int kbs, int ms, int lossPct) {
@@ -2201,6 +2261,9 @@ void Engine::HandleFrame(const std::shared_ptr<Connection>& c, Frame& f) {
             AckAfterSave(c, Msg::ChatSyncAck, {{"mid", mid}});
             break;
         }
+        case Msg::Idle:
+            c->peerIdle = j.value("on", false);
+            break;
         case Msg::Typing: {
             auto dv = devices.find(c->peerId);
             if (dv == devices.end() || dv->second.blocked) break;
@@ -2977,6 +3040,15 @@ bool Engine::SyncPop(std::string& kind, json& data) {
 }
 
 void Engine::OnReady(const std::shared_ptr<Connection>& c) {
+    if (settings.historyFromMine && !MyAccount().empty()) {  // (restored: my chats from the first device of mine that's here)
+        auto dv = devices.find(c->peerId);
+        if (dv != devices.end() && dv->second.accountPub == MyAccount()) {
+            settings.historyFromMine = false;
+            Queue(c, Msg::HistoryAsk, {{"chat", "*"}});
+            MarkDirty();
+        }
+    }
+    if (lowPower_ && std::find(c->caps.begin(), c->caps.end(), "idle") != c->caps.end()) Queue(c, Msg::Idle, {{"on", true}});
     const std::string& peer = c->peerId;
     if (c->transport == Transport::LAN) addrFail_.erase(c->addr);  // (it works now)
     if (call.state == CallState::Active && call.group.empty() && call.peer == peer) {
@@ -3263,7 +3335,8 @@ void Engine::HashLoop() {
         t->sha256 = sha;
         t->size = size;
         t->mtime = mtime;
-        t->state = TState::Offered;
+        // held for Wi-Fi: offered paused (they see it's coming), it starts once this is off mobile data
+        t->state = t->waitWifi && OnMeteredNetwork() ? TState::Paused : TState::Offered;
         OfferTransfer(t, false);
         MarkDirty();
     }
@@ -3295,7 +3368,7 @@ void Engine::DiscoveryLoop() {
         bool enabled;
         {
             auto lk = Lock();
-            enabled = settings.discovery && settings.broadcast && BroadcastAllowed();
+            enabled = settings.discovery && settings.broadcast && BroadcastAllowed() && !lowPower_;  // (asleep: listened for, no beacons)
         }
         if (enabled && SteadyMs() - lastSend >= 2000) {
             SendBeacon(nullptr);
@@ -3345,6 +3418,7 @@ bool Engine::OnDiscovered(const std::string& id, const std::string& name, const 
     }
     if (connect) {
         Spawn([this, ip, port, id] {
+            if (int64_t hold = testNoDialUntil.load() - SteadyMs(); hold > 0) std::this_thread::sleep_for(std::chrono::milliseconds(hold));
             SocketHandle s = TcpConnect(ip, port, 3000);
             {
                 auto lk = Lock();
@@ -3493,6 +3567,14 @@ void Engine::MaintenanceLoop() {
                 lastExpire_ = now;
                 ExpireMessages();
             }
+            if (now - lastWifiCheck_ > 10000) {  // files held for Wi-Fi: off mobile data now? (asked every 10 s)
+                lastWifiCheck_ = now;
+                std::vector<uint64_t> go;
+                for (auto& [id, t] : transfers)
+                    if (t->waitWifi && t->outgoing && t->state == TState::Paused) go.push_back(id);
+                if (!go.empty() && !OnMeteredNetwork())
+                    for (auto id : go) Resume(id);
+            }
             if (now - lastMailScan_ > 20000) {  // messages for offline devices: into the server mailbox
                 lastMailScan_ = now;
                 MailPending();
@@ -3541,10 +3623,14 @@ void Engine::MaintenanceLoop() {
                 }
                 if (!c->ready && now - c->connectedAt > 10000) toClose.push_back(c);
                 // (in a call: 12 s - pings come every 5, and a frozen call is noticed sooner; the call then waits for
-                // the connection to come back)
-                else if (c->ready && now - c->lastRecv.load() > (call.state == CallState::Active && c->peerId == call.peer ? 12000 : 25000))
-                    toClose.push_back(c);
-                else if (ping && c->ready) Queue(c, Msg::Ping, json::object());
+                // the connection to come back. Idle - this phone asleep, or theirs: a ping a minute, 2.5 min of silence)
+                bool inCall = call.state == CallState::Active && c->peerId == call.peer;
+                bool idle = !inCall && (c->peerIdle || (lowPower_ && std::find(c->caps.begin(), c->caps.end(), "idle") != c->caps.end()));
+                if (c->ready && now - c->lastRecv.load() > (inCall ? 12000 : idle ? 150000 : 25000)) toClose.push_back(c);
+                else if (c->ready && now - c->lastPingSent >= (idle ? 60000 : 5000) - 250) {
+                    c->lastPingSent = now;
+                    Queue(c, Msg::Ping, json::object());
+                }
             }
             if (probeDone) netProbeAt_ = 0;
             conns.erase(std::remove_if(conns.begin(), conns.end(), [](auto& c) { return c->closed && c->alive == 0; }), conns.end());
@@ -3932,7 +4018,9 @@ void Engine::MailPending() {
                 if (!ReadyConn(d) && std::find(m.mailedTo.begin(), m.mailedTo.end(), d) == m.mailedTo.end()) QueueChatTo(d, key, m);
 }
 
-uint64_t Engine::SendPaths(const std::string& peer, const std::vector<std::string>& paths) {
+bool Engine::OnMeteredNetwork() { return Bridge().isMetered && Bridge().isMetered(); }
+
+uint64_t Engine::SendPaths(const std::string& peer, const std::vector<std::string>& paths, bool waitWifi) {
     std::vector<std::pair<std::string, std::string>> files;
     for (auto& p : paths) {
         if (IsDirectory(p)) CollectFiles(p, files);
@@ -3944,7 +4032,13 @@ uint64_t Engine::SendPaths(const std::string& peer, const std::vector<std::strin
     if (batchName.empty() || files.size() > 1)
         batchName = (paths.size() == 1 ? batchName + " - " : std::string()) + std::to_string(files.size()) + " files";
     if (files.size() == 1) batchName = files[0].second;
-    return SendFileList(peer, files, batchName);
+    uint64_t batch = SendFileList(peer, files, batchName);
+    if (waitWifi && batch) {
+        auto lk = Lock();
+        for (auto& [id, t] : transfers)
+            if (t->batch == batch && t->outgoing) t->waitWifi = true;
+    }
+    return batch;
 }
 
 uint64_t Engine::SendFileList(const std::string& peer, const std::vector<std::pair<std::string, std::string>>& filesIn, const std::string& batchName,
@@ -4077,6 +4171,7 @@ void Engine::Resume(uint64_t tid) {
     if (t->state != TState::Paused && t->state != TState::Interrupted) return;
     t->wantResume = true;
     t->pausedByPeer = false;
+    t->waitWifi = false;  // (started by hand: now, whatever the network)
     if (t->outgoing) {
         t->state = TState::Offered;
         OfferTransfer(t, true);
@@ -4161,6 +4256,7 @@ void Engine::ConnectAddress(const std::string& host, uint16_t port, bool report)
         if (report) loudAddrs_.insert(host);
     }
     Spawn([this, host, port, key, report] {
+        if (int64_t hold = testNoDialUntil.load() - SteadyMs(); hold > 0) std::this_thread::sleep_for(std::chrono::milliseconds(hold));
         ConnFail why = ConnFail::None;
         SocketHandle s = TcpConnect(host, port ? port : kDefaultTcpPort, 3000, &why);
         {

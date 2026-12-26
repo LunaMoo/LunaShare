@@ -1,3 +1,4 @@
+#include <cstring>
 #include "ui_widgets.h"
 
 #include <algorithm>
@@ -403,7 +404,17 @@ bool IconTextButton(const char* label, Icon icon, ImVec2 size) {
     float contentW = ih * 0.75f + ts.x;
     float cy = (mn.y + mx.y) * 0.5f;
     ImU32 col = ImGui::GetColorU32(ImGui::GetItemFlags() & ImGuiItemFlags_Disabled ? ImGuiCol_TextDisabled : ImGuiCol_Text);
-    if (contentW + ImGui::GetStyle().FramePadding.x * 2 > mx.x - mn.x) {  // too narrow for the text: icon only
+    float room = mx.x - mn.x - ImGui::GetStyle().FramePadding.x * 2;
+    float fs = ImGui::GetFontSize();
+    if (contentW > room && ih * 0.75f + ts.x * 0.75f <= room) {  // a little too long (a longer language): smaller text
+        float k = (room - ih * 0.75f) / ts.x;
+        const char* end = ImGui::FindRenderedTextEnd(label);
+        float x0 = mn.x + ImGui::GetStyle().FramePadding.x;
+        DrawIcon(dl, icon, ImVec2(x0 + ih * 0.25f, cy), ih * 0.5f, col);
+        dl->AddText(ImGui::GetFont(), fs * k, ImVec2(x0 + ih * 0.65f, cy - ts.y * k * 0.5f), col, label, end);
+        return r;
+    }
+    if (contentW > room) {  // too narrow for the text: icon only
         DrawIcon(dl, icon, ImVec2((mn.x + mx.x) * 0.5f, cy), ih * 0.5f, col);
         if (ImGui::IsItemHovered() && !M().mobile && ts.x > 0) ImGui::SetTooltip("%.*s", (int)(ImGui::FindRenderedTextEnd(label) - label), label);
         return r;
@@ -413,6 +424,35 @@ bool IconTextButton(const char* label, Icon icon, ImVec2 size) {
     const char* end = ImGui::FindRenderedTextEnd(label);
     dl->AddText(ImVec2(x0 + ih * 0.65f, cy - ts.y * 0.5f), col, label, end);
     return r;
+}
+
+bool FitButton(const char* label, ImVec2 size) {
+    float pad = ImGui::GetStyle().FramePadding.x * 2;
+    float w = size.x < 0 ? ImGui::GetContentRegionAvail().x + size.x : size.x;
+    ImVec2 ts = ImGui::CalcTextSize(label, nullptr, true);
+    if (w <= 0 || ts.x + pad <= w) return ImGui::Button(label, size);
+    // a longer language in a fixed width: the same words a bit smaller (down to 3/4), only then cut
+    float k = (w - pad) / ts.x;
+    if (k < 0.75f) k = 0.75f;
+    ImGui::PushFont(nullptr, ImGui::GetFontSize() * k);
+    bool r = ImGui::Button(label, size);
+    ImGui::PopFont();
+    return r;
+}
+
+bool ComboFit(const char* label, int* current, const char* items) {
+    float widest = 0;
+    for (const char* p = items; *p; p += strlen(p) + 1) {
+        float x = ImGui::CalcTextSize(p).x;
+        if (x > widest) widest = x;
+    }
+    float need = widest + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2;
+    ImGuiContext& g = *GImGui;
+    float avail = ImGui::GetContentRegionAvail().x;
+    float w = (g.NextItemData.HasFlags & ImGuiNextItemDataFlags_HasWidth) ? g.NextItemData.Width : ImGui::CalcItemWidth();
+    if (w < 0) w = avail + w;
+    if (need > w) ImGui::SetNextItemWidth(need < avail ? need : avail);  // (wider for a longer language, never past the edge)
+    return ImGui::Combo(label, current, items);
 }
 
 bool BigButton(const char* label, Icon icon, float width) {
@@ -610,4 +650,21 @@ void QrCode(const char* text, float px) {
     ImGui::Dummy(ImVec2(total, total));
 }
 
+}  // namespace ui
+
+namespace ui {
+bool LinkText(const char* label) {
+    ImVec2 p = ImGui::GetCursorScreenPos(), sz = ImGui::CalcTextSize(label);
+    ImGui::PushID(label);
+    bool clicked = ImGui::InvisibleButton("##link", ImVec2(sz.x, sz.y > 0 ? sz.y : 1));
+    bool hov = ImGui::IsItemHovered();
+    ImGui::PopID();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddText(p, ColAccentText(), label);
+    if (hov) {
+        dl->AddLine(ImVec2(p.x, p.y + sz.y), ImVec2(p.x + sz.x, p.y + sz.y), ColAccentText(), 1.0f);
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    }
+    return clicked;
+}
 }  // namespace ui

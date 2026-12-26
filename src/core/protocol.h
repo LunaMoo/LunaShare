@@ -39,6 +39,8 @@ enum class Msg : uint8_t {
     LinkOffer = 32,   // {}  "join my account" (the user picked this device); both show the connection's Code()
     LinkAnswer = 33,  // {accept}
     ChatRead = 36,    // {mids[], chat}  "seen": to the sender's devices (and to my own, which then clear their badge)
+    Idle = 38,        // {on}  I'm idle (a phone with its screen off): ping me only every minute and wait for me longer
+                      // (2.5 min) - only to devices that said "idle" among their caps; older ones keep the usual pace
     Typing = 37,      // {on, gid?}  I'm writing in our chat (on: again every few seconds while I am) / I stopped.
                       // Older versions ignore it; it isn't kept or mailed, and it goes out only while connected.
     LinkGrant = 34,

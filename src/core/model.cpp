@@ -57,12 +57,12 @@ json ToJson(const Settings& s, bool withIdentity) {
     json j = {
         {"displayName", s.displayName}, {"downloadDir", s.downloadDir}, {"tcpPort", s.tcpPort},
         {"discovery", s.discovery}, {"mdns", s.mdns}, {"broadcast", s.broadcast}, {"autoConnect", s.autoConnect}, {"autoAcceptTrusted", s.autoAcceptTrusted},
-        {"autoAcceptAll", s.autoAcceptAll}, {"autoAcceptMaxMB", s.autoAcceptMaxMB}, {"photosSmaller", s.photosSmaller}, {"autoAcceptNotMetered", s.autoAcceptNotMetered}, {"autoResume", s.autoResume}, {"sendTyping", s.sendTyping}, {"chatSounds", s.chatSounds}, {"bluetooth", s.bluetooth},
+        {"autoAcceptAll", s.autoAcceptAll}, {"autoAcceptMaxMB", s.autoAcceptMaxMB}, {"photosSmaller", s.photosSmaller}, {"autoAcceptNotMetered", s.autoAcceptNotMetered}, {"autoResume", s.autoResume}, {"sendTyping", s.sendTyping}, {"chatSounds", s.chatSounds}, {"historyFromMine", s.historyFromMine}, {"bluetooth", s.bluetooth},
         {"btChannel", s.btChannel}, {"wanEnabled", s.wanEnabled}, {"wanServer", s.wanServer}, {"wanRoom", s.wanRoom},
         {"wanPassword", s.wanPassword}, {"wanNatPmp", s.wanNatPmp}, {"wanLocalPort", s.wanLocalPort},
         {"wanForwardedPort", s.wanForwardedPort}, {"speedLimitKBs", s.speedLimitKBs}, {"chunkKB", s.chunkKB},
         {"maxParallel", s.maxParallel}, {"notifySound", s.notifySound}, {"backgroundRun", s.backgroundRun}, {"shareLibrary", s.shareLibrary}, {"shareOnMobileData", s.shareOnMobileData}, {"groupsViaServer", s.groupsViaServer}, {"sharedDir", s.sharedDir}, {"closeToTray", s.closeToTray}, {"keepHistory", s.keepHistory},
-        {"layout", (int)s.layout}, {"uiScale", s.uiScale}, {"theme", s.theme}, {"themeV", 1}, {"lastBrowseDir", s.lastBrowseDir},
+        {"layout", (int)s.layout}, {"uiScale", s.uiScale}, {"textZoom", s.textZoom}, {"theme", s.theme}, {"themeV", 1}, {"lastBrowseDir", s.lastBrowseDir},
         {"browserGrid", s.browserGrid}, {"emojiRecent", s.emojiRecent}, {"language", s.language}, {"emojiTone", s.emojiTone}, {"browserPicturesOnly", s.browserPicturesOnly}, {"browserSort", s.browserSort},
         {"browserTile", s.browserTile}, {"callEchoCancel", s.callEchoCancel}, {"callNoiseSuppress", s.callNoiseSuppress},
         {"callAutoGain", s.callAutoGain}, {"callBitrate", s.callBitrate}, {"callMicBoost", s.callMicBoost}, {"wanRelay", s.wanRelay}, {"callVideoRes", s.callVideoRes}, {"callVideoFps", s.callVideoFps}, {"callVideoAdaptive", s.callVideoAdaptive}, {"callVideoFpsFirst", s.callVideoFpsFirst}, {"callFullPreview", s.callFullPreview}, {"fullscreenBorderless", s.fullscreenBorderless}, {"playerLoop", s.playerLoop}, {"autoplayMovies", s.playerAutoplay}, {"playerAutoNext", s.playerAutoNext}, {"playerPip", s.playerPip}, {"welcomed", s.welcomed}, {"subtitleScale", s.subtitleScale}, {"playerHideUi", s.playerHideUi}, {"playerOrientByAspect", s.playerOrientByAspect}, {"movieFolders", s.movieFolders}, {"galleryFolders", s.galleryFolders}, {"archiveFolders", s.archiveFolders},
@@ -120,6 +120,7 @@ void FromJson(const json& j, Settings& s, bool withIdentity) {
     Get(j, "autoResume", s.autoResume);
     Get(j, "sendTyping", s.sendTyping);
     Get(j, "chatSounds", s.chatSounds);
+    Get(j, "historyFromMine", s.historyFromMine);
     Get(j, "bluetooth", s.bluetooth);
     Get(j, "btChannel", s.btChannel);
     Get(j, "wanEnabled", s.wanEnabled);
@@ -169,6 +170,8 @@ void FromJson(const json& j, Settings& s, bool withIdentity) {
     Get(j, "layout", layout);
     s.layout = (UiLayout)(layout < 0 || layout > 2 ? 0 : layout);
     Get(j, "uiScale", s.uiScale);
+    Get(j, "textZoom", s.textZoom);
+    if (!(s.textZoom >= 0.5f && s.textZoom <= 3.0f)) s.textZoom = 1.0f;
     Get(j, "theme", s.theme);
     int themeV = 0;  // (before 1.6.9 dark was the default and saved like a choice: once, it becomes Moonlight)
     Get(j, "themeV", themeV);
@@ -427,7 +430,7 @@ json ToJson(const Transfer& t) {
     return {{"tid", t.tid}, {"sync", t.sync}, {"ask", t.ask}, {"batch", t.batch}, {"batchName", t.batchName}, {"batchCount", t.batchCount},
             {"peer", t.peer}, {"out", t.outgoing}, {"name", t.name}, {"rel", t.rel}, {"localPath", t.localPath},
             {"partPath", t.partPath}, {"size", t.size}, {"mtime", t.mtime}, {"sha256", t.sha256},
-            {"recvSha", t.recvSha}, {"state", (int)t.state}, {"pausedByPeer", t.pausedByPeer},
+            {"recvSha", t.recvSha}, {"state", (int)t.state}, {"pausedByPeer", t.pausedByPeer}, {"waitWifi", t.waitWifi},
             {"error", t.error}, {"created", t.created}, {"finished", t.finished}, {"done", t.done.load()}};
 }
 
@@ -452,6 +455,7 @@ void TransferFromJson(const json& j, Transfer& t) {
     Get(j, "state", st);
     t.state = (TState)st;
     Get(j, "pausedByPeer", t.pausedByPeer);
+    Get(j, "waitWifi", t.waitWifi);
     Get(j, "error", t.error);
     Get(j, "created", t.created);
     Get(j, "finished", t.finished);
@@ -522,4 +526,75 @@ bool LoadJsonFile(const std::string& path, json& j) {
     return !j.is_discarded();
 }
 
+}  // namespace ls
+
+namespace ls {
+namespace {
+struct Fnv {
+    uint64_t h = 1469598103934665603ULL;
+    void Bytes(const void* p, size_t n) {
+        auto* b = (const unsigned char*)p;
+        for (size_t i = 0; i < n; i++) h = (h ^ b[i]) * 1099511628211ULL;
+    }
+    template <class T>
+    void Pod(T v) {
+        Bytes(&v, sizeof(v));
+    }
+    void Str(const std::string& s) {
+        Pod((uint64_t)s.size());  // (the length first: "ab"+"c" isn't "a"+"bc")
+        Bytes(s.data(), s.size());
+    }
+    void Strs(const std::vector<std::string>& v) {
+        Pod((uint64_t)v.size());
+        for (auto& s : v) Str(s);
+    }
+};
+}  // namespace
+
+uint64_t MessageFingerprint(const ChatMessage& m) {
+    Fnv f;
+    f.Str(m.mid);
+    f.Pod(m.outgoing);
+    f.Pod(m.ts);
+    f.Pod((int)m.kind);
+    f.Str(m.text);
+    f.Pod((uint64_t)m.tids.size());
+    for (auto t : m.tids) f.Pod(t);
+    f.Pod(m.batch);
+    f.Pod(m.delivered);
+    f.Str(m.myReaction);
+    f.Str(m.theirReaction);
+    f.Pod(m.reactionSent);
+    f.Strs(m.pendingTo);
+    f.Strs(m.mailedTo);
+    f.Str(m.from);
+    f.Pod(m.read);
+    f.Pod(m.readSent);
+    f.Str(m.replyTo);
+    f.Str(m.replyText);
+    f.Pod(m.edited);
+    f.Pod(m.editPending);
+    f.Strs(m.mentions);
+    f.Pod(m.forwarded);
+    f.Pod(m.pinned);
+    f.Pod(m.pinTs);
+    f.Pod(m.starred);
+    f.Str(m.fromDev);
+    f.Str(m.pollQ);
+    f.Strs(m.pollOpts);
+    f.Pod(m.pollMulti);
+    f.Pod((uint64_t)m.votes.size());
+    for (auto& [who, v] : m.votes) {
+        f.Str(who);
+        f.Pod((uint64_t)v.opts.size());
+        for (int o : v.opts) f.Pod(o);
+        f.Pod(v.ts);
+    }
+    f.Pod(m.expires);
+    return f.h;
+}
+#if defined(__GLIBCXX__) && UINTPTR_MAX == 0xffffffffffffffffULL
+// a reminder: ChatMessage changed - its new field goes into MessageFingerprint (and the test), then this size
+static_assert(sizeof(ChatMessage) == 568, "ChatMessage changed: add the new field to MessageFingerprint, then update this size");
+#endif
 }  // namespace ls

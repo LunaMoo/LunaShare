@@ -171,7 +171,7 @@ static void StartEngine(Person& p) {
     p.e->localCaps = {"voice", "video"};
     p.e->Start();
     Person* pp = &p;
-    p.e->onMedia = [pp](uint64_t, int, const uint8_t*, size_t) { pp->media++; };
+    p.e->SetMediaHook([pp](uint64_t, int, const uint8_t*, size_t) { pp->media++; });
     p.dev = p.e->settings.deviceId;
     p.acc = "@" + p.e->MyAccount();
 }

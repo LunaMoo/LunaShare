@@ -263,7 +263,7 @@ void App::DrawChatHistoryPopup() {
         ImGui::TextUnformatted(head.c_str());
         std::string span = FormatTime(a.from) + " - " + FormatTime(a.to) + "  (" + FormatBytes((double)a.bytes) + ")";
         ImGui::TextDisabled("%s", span.c_str());
-        if (ImGui::Button(T("Restore"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h))) {
+        if (ui::FitButton(T("Restore"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h))) {
             int n = eng.RestoreChatArchive(a.path);
             toasts.push_back({n < 0 ? EventType::Error : EventType::Info, T("Chat history"),
                               n < 0 ? std::string(T("Could not read the archive.")) : n == 0 ? std::string(T("Nothing to restore - the chat has all of it."))
@@ -297,7 +297,7 @@ void App::DrawChatHistoryPopup() {
         toasts.push_back({EventType::Info, T("Chat history"), T("Asked - the history comes once they agree."), "", 0, 3.0f});
     }
     ImGui::Spacing();
-    if (ImGui::Button(T("Close"), ImVec2(mobile ? -1 : ImGui::GetFontSize() * 8, h)) || !open) ImGui::CloseCurrentPopup();
+    if (ui::FitButton(T("Close"), ImVec2(mobile ? -1 : ImGui::GetFontSize() * 8, h)) || !open) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
 }
 
@@ -316,7 +316,7 @@ void App::DrawHistoryAskBanner(const std::string& peer) {
     ImGui::PopTextWrapPos();
     std::string dev = ask->dev, key = ask->key;
     ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(40, 140, 85, 255));
-    bool send = ImGui::Button(T("Send it"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h));
+    bool send = ui::FitButton(T("Send it"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h));
     ImGui::PopStyleColor();
     ImGui::SameLine();
     bool no = ImGui::Button(T("Don't send"), ImVec2(mobile ? -1 : 0, h));
@@ -350,7 +350,7 @@ void App::DrawTwinBanner(const std::string& peer) {
                                .c_str());
     ImGui::PopTextWrapPos();
     ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(40, 140, 85, 255));
-    bool join = ImGui::Button(T("Join them"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h));
+    bool join = ui::FitButton(T("Join them"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h));
     ImGui::PopStyleColor();
     ImGui::SameLine();
     bool no = ImGui::Button(T("They're different"), ImVec2(mobile ? -1 : 0, h));

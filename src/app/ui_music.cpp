@@ -410,7 +410,7 @@ void App::DrawMusicNow(bool big) {
             return;
         }
         ImGui::TextDisabled("%s", T("Nothing playing. Pick a song."));
-        if (ImGui::Button(T("Listen together..."), ImVec2(big ? -1 : 0, mobile ? h * 0.85f : 0))) musicListenOpen = true;
+        if (ui::FitButton(T("Listen together..."), ImVec2(big ? -1 : 0, mobile ? h * 0.85f : 0))) musicListenOpen = true;
         return;
     }
     float w = ImGui::GetContentRegionAvail().x;
@@ -566,11 +566,11 @@ void App::DrawMusicNow(bool big) {
         if (canSave) ImGui::SameLine();
         if (n.follow) {
             if (ImGui::Button(eng.listen.host.empty() ? T("End for everyone") : T("Leave"), ImVec2(aw, ah))) eng.LeaveListen();
-        } else if (ImGui::Button(T("Stop"), ImVec2(aw, ah))) {
+        } else if (ui::FitButton(T("Stop"), ImVec2(aw, ah))) {
             music::Play().Stop();
         }
         ImGui::SameLine();
-        if (ImGui::Button(T("Sound..."), ImVec2(aw, ah))) musicSoundOpen = true;
+        if (ui::FitButton(T("Sound..."), ImVec2(aw, ah))) musicSoundOpen = true;
         if (eng.listen.sid) DrawListenQueue();
         return;
     }
@@ -582,12 +582,12 @@ void App::DrawMusicNow(bool big) {
         ImGui::Spacing();
         // finger-sized: three across
         float aw = (ImGui::GetContentRegionAvail().x - sp * 2) / 3, ah = mobile ? h * 0.85f : ImGui::GetFrameHeight() * 1.2f;
-        if (ImGui::Button(T("Send..."), ImVec2(aw, ah))) MusicSend({n.path}, "");
+        if (ui::FitButton(T("Send..."), ImVec2(aw, ah))) MusicSend({n.path}, "");
         ImGui::SameLine();
-        if (ImGui::Button(T("Stop"), ImVec2(aw, ah))) music::Play().Stop();
+        if (ui::FitButton(T("Stop"), ImVec2(aw, ah))) music::Play().Stop();
         ImGui::SameLine();
-        if (ImGui::Button(T("Sound..."), ImVec2(aw, ah))) musicSoundOpen = true;
-        if (ImGui::Button(T("Listen together..."), ImVec2((ImGui::GetContentRegionAvail().x - sp) / 2, ah))) musicListenOpen = true;
+        if (ui::FitButton(T("Sound..."), ImVec2(aw, ah))) musicSoundOpen = true;
+        if (ui::FitButton(T("Listen together..."), ImVec2((ImGui::GetContentRegionAvail().x - sp) / 2, ah))) musicListenOpen = true;
         ImGui::SameLine();
         if (ImGui::Button(SleepLabel().c_str(), ImVec2(-1, ah))) sleepOpen = true;
         // the queue
@@ -877,7 +877,7 @@ void App::DrawMusic() {
             if (ImGui::Button(T("Listen together..."))) musicListenOpen = true;
         }
     } else {
-        if (ImGui::Button(T("Music folders..."), ImVec2(eng.listen.sid ? -1 : ImGui::GetContentRegionAvail().x * 0.5f, h)))
+        if (ui::FitButton(T("Music folders..."), ImVec2(eng.listen.sid ? -1 : ImGui::GetContentRegionAvail().x * 0.5f, h)))
             ImGui::OpenPopup("##mfolders");
         if (!eng.listen.sid) {
             ImGui::SameLine();

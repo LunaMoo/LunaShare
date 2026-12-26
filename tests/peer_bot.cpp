@@ -56,7 +56,7 @@ static void Start() {
     g_e->configDir = g_cfg;
     g_e->localCaps = {"voice"};
     g_e->Start();
-    g_e->onMedia = [](uint64_t, int, const uint8_t*, size_t) { g_media++; };
+    g_e->SetMediaHook([](uint64_t, int, const uint8_t*, size_t) { g_media++; });
 }
 
 static const char* CallStateName(CallState s) {

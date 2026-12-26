@@ -355,6 +355,22 @@ void AndroidBridgeInit(ls::Engine* engine) {
         env->DeleteLocalRef(r);
         return true;
     };
+    b.downloadFile = [](const std::string& url, const std::string& path) -> bool {
+        static jmethodID m = M("downloadTo", "(Ljava/lang/String;Ljava/lang/String;)Z");
+        if (!m) return false;
+        JNIEnv* env = Env();
+        jstring u = env->NewStringUTF(url.c_str()), p = env->NewStringUTF(path.c_str());
+        jboolean ok = env->CallStaticBooleanMethod(g_cls, m, u, p);
+        env->DeleteLocalRef(u);
+        env->DeleteLocalRef(p);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return false;
+        }
+        return ok;
+    };
+    b.installPackage = [](const std::string& apk) { CallStr1("installApk", apk); };
+    b.multicastLock = [](bool held) { CallV(held ? "acquireMulticastLock" : "releaseMulticastLock", "()V"); };
     b.netOpen = [](const std::string& url, bool icy, const std::atomic<bool>* cancel, int& status, std::string& headers,
                    std::string& finalUrl, std::string& err) -> int {
         // Java connects on a thread of its own and answers within a quarter of a second: a negative id is "still

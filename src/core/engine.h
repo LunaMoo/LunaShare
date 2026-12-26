@@ -41,6 +41,8 @@ struct Connection {
     bool ready = false;
     int64_t connectedAt = 0;
     std::atomic<int64_t> lastRecv{0};
+    std::atomic<bool> peerIdle{false};  // they said they're idle (Msg::Idle): pinged every minute, given 2.5 min
+    int64_t lastPingSent = 0;           // (maintenance thread)
     std::atomic<int64_t> testStallUntil{0};  // tests: nothing goes out until then (steady ms) - a network that stalls
     std::atomic<int64_t> testSlowUntil{0};   // tests: until then (steady ms) only testSlowKBs KB/s go out - a slow link
     std::atomic<int> testSlowKBs{0};
@@ -337,7 +339,8 @@ public:
     void StarMessage(const std::string& peer, const std::string& mid, bool on);  // only for me
     bool EditMessage(const std::string& peer, const std::string& mid, const std::string& text);  // my own text messages
     // Paths may be files or folders. Returns batch id (0 if nothing was queued).
-    uint64_t SendPaths(const std::string& peer, const std::vector<std::string>& paths);
+    // waitWifi: on mobile data the files are held ("waiting for Wi-Fi") and go by themselves once it's another network
+    uint64_t SendPaths(const std::string& peer, const std::vector<std::string>& paths, bool waitWifi = false);
     // files with the relative path each gets at the other side ("Album/01 Song.mp3"): a folder made up on the way
     uint64_t SendFileList(const std::string& peer, const std::vector<std::pair<std::string, std::string>>& files, const std::string& batchName,
                           bool sync = false);
@@ -404,7 +407,11 @@ public:
     // ---- accounts. A conversation belongs to a person: its key is "@" + their account key, or the device id for
     // devices without an account (older versions) and for my own other devices. The functions below that take a
     // `peer` accept either; device-level actions (files, calls, connect) then pick the best device of that person.
-    std::string MyAccount() const { return account_.PubHex(); }
+    // (a copy kept apart: read from any thread - the UI, tests - while linking or restoring changes the account)
+    std::string MyAccount() const {
+        std::lock_guard<std::mutex> l(accM_);
+        return accHex_;
+    }
     static bool IsContactKey(const std::string& k) { return !k.empty() && k[0] == '@'; }
     // My own chat ("@" + my account): always listed - notes for myself, files kept to share later, and my other
     // devices (messages sync to all of them; calls ring the others). Its messages from my other devices are shown as
@@ -514,6 +521,8 @@ public:
     int RestoreChatArchive(const std::string& path);   // messages added (-1: can't read it)
     bool DeleteChatArchive(const std::string& path);
     void AskHistory(const std::string& key);           // ask the other side (and my other devices) to send it back
+    int AskAllHistory();                               // a new device: every chat from my other devices (connected now)
+    void SendAllHistoryTo(const std::string& dev);
     struct HistoryAsk {
         std::string dev, key, name, chat;
         int64_t at = 0;
@@ -654,7 +663,12 @@ public:
     void StallConnectionTo(const std::string& peer, int ms);
     // tests: a slow link to them for ms: kbs KB/s out of here, and lossPct of the call's datagrams lost on the way
     void SlowConnectionTo(const std::string& peer, int kbs, int ms, int lossPct);
-    std::string DebugPeer(const std::string& peer);  // (tests: why it isn't connected)
+    std::string DebugPeer(const std::string& peer);
+    json HelloCaps();  // (localCaps and what the engine itself understands)
+    // A phone with its screen off / the app in the background: no LAN beacons, the server told where it is less often,
+    // and the devices that can take it ping this one every minute instead of every 5 s (each ping wakes the radio)
+    void SetLowPower(bool on);
+    bool LowPower() const { return lowPower_; }  // (tests: why it isn't connected)
     // tests: the connections to this device break without a goodbye (as when Wi-Fi goes)
     void DropConnectionTo(const std::string& peer) {
         auto lk = Lock();
@@ -667,6 +681,10 @@ public:
     // stream: who it's from (0 in a call with one person; group calls: a number per person)
     std::function<void(uint64_t call, int stream, const uint8_t* data, size_t len)> onMedia;
     std::function<void(int stream)> onMediaStreamEnd;  // group calls: that person left
+    // (set while calls run: through these - a plain assignment races with the threads that call them)
+    std::atomic<int64_t> testNoDialUntil{0};  // tests: dialling waits until then (steady ms) - a reconnect that takes a moment
+    void SetMediaHook(std::function<void(uint64_t, int, const uint8_t*, size_t)> f);
+    void SetStreamEndHook(std::function<void(int)> f);
     // Sets both while the engine runs (a phone's screen coming back to an engine that kept running without it): the
     // network threads take a copy under a lock of their own before each call, so they never see one half-replaced.
     void SetMediaHooks(std::function<void(uint64_t, int, const uint8_t*, size_t)> media, std::function<void(int)> streamEnd);
@@ -682,6 +700,13 @@ public:
 
     // ---- state (read under Lock())
     std::recursive_mutex mtx;
+    mutable std::mutex accM_;  // (MyAccount: a leaf lock, nothing else is taken under it)
+    std::string accHex_;
+    void AccountChanged() {
+        std::string h = account_.PubHex();
+        std::lock_guard<std::mutex> l(accM_);
+        accHex_ = h;
+    }
     std::map<std::string, std::map<std::string, int64_t>> typing_;  // chat key -> who writes there -> until (steady ms)
     std::map<std::string, int64_t> typingSentAt_;                    // chat key -> when I last said I write (0: stopped)
     Settings settings;
@@ -813,6 +838,9 @@ private:
     std::shared_ptr<RtMedia> rt_;  // guarded by mediaMtx_
     uint16_t rtLanPort_ = 0;       // the other side's UDP port (mediaMtx_)
     std::string rtLastAddr_, rtLastPeer_;  // where call media last went (kept through a drop of the connection: the
+    std::atomic<bool> lowPower_{false};
+    int64_t lastWifiCheck_ = 0;
+    bool OnMeteredNetwork();  // (on mobile data: Android says so; computers never are)
     std::atomic<int64_t> testRtLossUntil_{0};  // (tests: SlowConnectionTo)
     std::atomic<int> testRtLossPct_{0};
     Transport rtLastTransport_ = Transport::LAN;  // datagrams may still get through while it reconnects)
@@ -978,7 +1006,14 @@ private:
         Msg type;
         json j;
     };
-    std::vector<AckLater> acksAfterSave_;  // (engine lock) acknowledgements that wait for the next save
+    std::vector<AckLater> acksAfterSave_;
+    struct MsgJson {  // a message's JSON from the last save, while its fingerprint stays the same (Save)
+        uint64_t fp = 0;
+        uint32_t gen = 0;
+        std::string json;
+    };
+    std::unordered_map<std::string, MsgJson> msgJson_;
+    uint32_t msgJsonGen_ = 0;  // (engine lock) acknowledgements that wait for the next save
     void AckAfterSave(const std::shared_ptr<Connection>& c, Msg type, const json& j);
     std::unordered_map<std::string, int64_t> recentMids_;  // messages that came lately (RecentlyGot)
     bool RecentlyGot(const std::string& mid);

@@ -74,7 +74,8 @@ struct Settings {
     bool autoAcceptNotMetered = false;  // on mobile data everything asks first
     bool autoResume = true;
     bool sendTyping = true;   // the others see "... is writing" while I write to them
-    bool chatSounds = true;   // a sound for a message sent and one that comes (and a soft one when someone starts writing)
+    bool chatSounds = true;
+    bool historyFromMine = false;  // restored from the phrase / a backup: every chat asked of my other devices as they connect   // a sound for a message sent and one that comes (and a soft one when someone starts writing)
     bool bluetooth = false;
     int btChannel = 12;
     // optional internet rendezvous (see docs/INTERNET.md)
@@ -104,6 +105,7 @@ struct Settings {
 
     UiLayout layout = UiLayout::Auto;
     float uiScale = 0.0f;          // 0 = automatic (DPI based)
+    float textZoom = 1.0f;         // "Text size": on top of the automatic scale (0.85 .. 1.5)
     int theme = 4;                 // 0 dark, 1 light, 2 classic, 3 twilight, 4 moonlight (the default)
     std::string lastBrowseDir;
     // calls (used only when the optional media module is installed)
@@ -243,6 +245,10 @@ struct ChatMessage {
     int64_t expires = 0;                // disappearing: removed after this (ms, this device's clock)
 };
 
+// Everything in a message, hashed (FNV-1a) - Save keeps a message's JSON while this stays the same. A field added to
+// ChatMessage must be added here too (a test checks each one changes it; the size check below is a reminder).
+uint64_t MessageFingerprint(const ChatMessage& m);
+
 struct Conversation {
     std::string peer;
     std::vector<ChatMessage> messages;
@@ -290,6 +296,7 @@ struct Transfer {
     std::string recvSha;    // receiver's hash (after)
     TState state = TState::Hashing;
     bool pausedByPeer = false;
+    bool waitWifi = false;  // sender: held until the phone is off mobile data (then it starts by itself)
     std::string error;
     int64_t created = 0, finished = 0;
 

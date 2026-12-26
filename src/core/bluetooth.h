@@ -62,6 +62,9 @@ struct HostBridge {
     std::function<void()> enterPip;
     std::function<bool()> inPip;
     std::function<bool(const std::string& url, std::string& body)> httpsGet;
+    std::function<bool(const std::string& url, const std::string& path)> downloadFile;  // Android: a URL to a file (blocks)
+    std::function<void(const std::string& apk)> installPackage;
+    std::function<void(bool held)> multicastLock;  // Android: LAN discovery packets let through (off while asleep: each wakes the phone)                          // Android: the system's installer for it
     // Android: a URL read as it comes (internet radio) - open: > 0 handle, with the status, the headers ("name: value"
     // lines) and the address after redirects; read: bytes, 0 at the end, < 0 on an error; any thread
     // (cancel: set from another thread - the connection being made is given up on at once)

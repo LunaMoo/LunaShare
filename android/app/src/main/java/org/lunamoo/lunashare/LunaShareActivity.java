@@ -484,6 +484,55 @@ public class LunaShareActivity extends SDLActivity {
         }
     }
 
+    // an update: the release's .apk saved to a file (redirects followed - GitHub sends the file from elsewhere); blocks
+    public static boolean downloadTo(String url, String path) {
+        java.io.File part = new java.io.File(path);
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+            c.setInstanceFollowRedirects(true);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            c.setRequestProperty("User-Agent", "LunaShare");
+            if (c.getResponseCode() != 200) return false;
+            try (java.io.InputStream in = c.getInputStream(); java.io.FileOutputStream out = new java.io.FileOutputStream(part)) {
+                byte[] b = new byte[65536];
+                int n;
+                while ((n = in.read(b)) > 0) out.write(b, 0, n);
+            } finally {
+                c.disconnect();
+            }
+            return true;
+        } catch (Exception e) {
+            part.delete();
+            return false;
+        }
+    }
+
+    // ... and handed to the system's installer (signed with the same key: it replaces this app, chats and settings stay).
+    // The first time Android asks to allow installing from LunaShare: its settings page opens, then Update again.
+    public static void installApk(String path) {
+        ui(() -> {
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= 26 && !self.getPackageManager().canRequestPackageInstalls()) {
+                    Intent s = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                          Uri.parse("package:" + self.getPackageName()));
+                    s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    self.startActivity(s);
+                    toast("Allow LunaShare to install updates, then tap Update now again");
+                    return;
+                }
+                File f = new File(path);
+                Uri uri = FileProvider.getUriForFile(ctx(), ctx().getPackageName() + ".files", f);
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(uri, "application/vnd.android.package-archive");
+                i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                self.startActivity(i);
+            } catch (Exception e) {
+                toast("Can't start the installer");
+            }
+        });
+    }
+
     // The on-screen keyboard: the text field's state for its copy (org.libsdl.app.LunaIme)
     public static void imeSetState(byte[] utf8, int selStart, int selEnd, int gen, boolean restart) {
         org.libsdl.app.LunaIme.setState(utf8, selStart, selEnd, gen, restart);
@@ -553,8 +602,18 @@ public class LunaShareActivity extends SDLActivity {
         return m.startsWith(Build.MANUFACTURER) ? m : Build.MANUFACTURER + " " + m;
     }
 
+    public static void releaseMulticastLock() {  // (the screen off: other devices' beacons no longer wake the phone)
+        try {
+            if (multicastLock != null && multicastLock.isHeld()) multicastLock.release();
+        } catch (Exception ignored) {}
+    }
+
     public static void acquireMulticastLock() {
         try {
+            if (multicastLock != null) {
+                if (!multicastLock.isHeld()) multicastLock.acquire();
+                return;
+            }
             WifiManager wm = (WifiManager) ctx().getSystemService(Context.WIFI_SERVICE);
             multicastLock = wm.createMulticastLock("LunaShare discovery");
             multicastLock.setReferenceCounted(false);

@@ -279,7 +279,7 @@ void App::ArchiveExtractPopup() {
         browser.Open(FileBrowser::Mode::SelectDir, T("Unpack to"), archiveExtractTo);
     }
     ui::Checkbox(T("Into a folder named after the archive"), &archiveExtractSub);
-    if (ImGui::Button(T("Unpack"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h))) {
+    if (ui::FitButton(T("Unpack"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h))) {
         std::string dest = archiveExtractSub ? FreeName(archiveExtractTo, StemOf(o.path)) : archiveExtractTo;
         std::string path = o.path, pw = o.password, strip = some ? o.dir : "";
         std::vector<std::string> only = archiveExtractOnly;
@@ -348,7 +348,7 @@ void App::ArchiveCreatePopup() {
         browseFor = BrowseFor::ArchiveCreateDest;
         browser.Open(FileBrowser::Mode::SelectDir, T("Put the archive in"), archiveCreateTo);
     }
-    if (ImGui::Button(T("Pack"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h)) && !archiveCreateName.empty()) {
+    if (ui::FitButton(T("Pack"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h)) && !archiveCreateName.empty()) {
         arc::Format f = (arc::Format)std::clamp(archiveCreateFormat, 0, 4);
         std::string base = arc::SafeRelPath(archiveCreateName);
         for (auto& c : base)

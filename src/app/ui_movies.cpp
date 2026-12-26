@@ -260,7 +260,7 @@ void App::DrawMovies() {
             ImGui::TextUnformatted(f.c_str());
             ImGui::PopTextWrapPos();
             ImGui::SameLine(ImGui::GetContentRegionMax().x - rw);
-            if (ImGui::Button(T("Remove"), ImVec2(rw, mobile ? h * 0.8f : 0))) remove = f;
+            if (ui::FitButton(T("Remove"), ImVec2(rw, mobile ? h * 0.8f : 0))) remove = f;
             ImGui::PopID();
         }
         ImGui::PushTextWrapPos(0);

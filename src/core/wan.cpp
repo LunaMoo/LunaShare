@@ -490,7 +490,8 @@ void WanTransport::Loop() {
             if (serverOk && !leave.empty()) send(server, 'R', json{{"t", "hleave"}, {"hub", leave}}.dump());
             if (serverOk && !join.empty()) send(server, 'R', json{{"t", "hjoin"}, {"hub", join}}.dump());
         }
-        if (now - lastReg > 15000 || renamed) {
+        // (the server forgets a device after 60 s without word; asleep, every 25 s still leaves two to spare)
+        if (now - lastReg > (lowPower_ ? 25000 : 15000) || renamed) {
             registerNow();
             lastReg = now;
         }

@@ -98,15 +98,15 @@ void App::DrawLockScreen() {
         std::string who = TF("%s is calling you", Emoji().Display(eng.PeerName(eng.call.peer)).c_str());
         centered(who.c_str(), false);
         ImGui::SetCursorPosX(x0);
-        if (ImGui::Button(T("Answer"), ImVec2(W * 0.5f - 4, keyH))) {
+        if (ui::FitButton(T("Answer"), ImVec2(W * 0.5f - 4, keyH))) {
             Media().WantCameraAtStart(false);
             eng.AcceptCall();
         }
         ImGui::SameLine();
-        if (ImGui::Button(T("Decline"), ImVec2(W * 0.5f - 4, keyH))) eng.EndCall("declined");
+        if (ui::FitButton(T("Decline"), ImVec2(W * 0.5f - 4, keyH))) eng.EndCall("declined");
     } else if (eng.call.state == CallState::Active) {
         ImGui::SetCursorPosX(x0);
-        if (ImGui::Button(T("Hang up"), ImVec2(W, keyH * 0.8f))) eng.EndCall();
+        if (ui::FitButton(T("Hang up"), ImVec2(W, keyH * 0.8f))) eng.EndCall();
     }
     if (lockForgot) {  // the account's recovery phrase opens it too (and turns the lock off)
         ImGui::SetCursorPosX(x0);
@@ -120,7 +120,7 @@ void App::DrawLockScreen() {
         ImGui::SetNextItemWidth(W);
         ImGui::InputTextMultiline("##phrase", &lockPhraseBuf, ImVec2(W, ImGui::GetTextLineHeight() * 4));
         ImGui::SetCursorPosX(x0);
-        if (ImGui::Button(T("Unlock"), ImVec2(W * 0.5f - 4, keyH * 0.8f))) {
+        if (ui::FitButton(T("Unlock"), ImVec2(W * 0.5f - 4, keyH * 0.8f))) {
             auto norm = [](const std::string& s) {
                 std::string r;
                 bool sp = true;
@@ -150,7 +150,7 @@ void App::DrawLockScreen() {
             lockPhraseBuf.clear();
         }
         ImGui::SameLine();
-        if (ImGui::Button(T("Back"), ImVec2(W * 0.5f - 4, keyH * 0.8f))) lockForgot = false;
+        if (ui::FitButton(T("Back"), ImVec2(W * 0.5f - 4, keyH * 0.8f))) lockForgot = false;
         return;
     }
     if (wait > 0) {
@@ -207,7 +207,7 @@ void App::DrawLockScreen() {
         ImGui::PushID(i);
         if (k == 'B') {
             if (bio) {
-                if (ImGui::Button(T("Finger / face"), ImVec2(kw, keyH)) && Bridge().biometricAsk) Bridge().biometricAsk(T("Unlock LunaShare"), T("Use the PIN"));
+                if (ui::FitButton(T("Finger / face"), ImVec2(kw, keyH)) && Bridge().biometricAsk) Bridge().biometricAsk(T("Unlock LunaShare"), T("Use the PIN"));
             } else {
                 ImGui::Dummy(ImVec2(kw, keyH));
             }
@@ -231,7 +231,7 @@ void App::DrawLockScreen() {
     ImGui::EndDisabled();
     ImGui::Spacing();
     ImGui::SetCursorPosX(x0);
-    if (ImGui::Button(T("Forgot the PIN?"), ImVec2(W, 0))) {
+    if (ui::FitButton(T("Forgot the PIN?"), ImVec2(W, 0))) {
         lockForgot = true;
         lockPhraseBuf.clear();
     }
@@ -325,7 +325,7 @@ void App::DrawLockEncPopup() {
     bool go = ImGui::InputTextWithHint("##encpin", T("PIN"), &lockEncPin,
                                        ImGuiInputTextFlags_Password | ImGuiInputTextFlags_CallbackCharFilter | ImGuiInputTextFlags_EnterReturnsTrue, digits);
     if (!lockEncErr.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "%s", lockEncErr.c_str());
-    go |= ImGui::Button(T("Encrypt"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h));
+    go |= ui::FitButton(T("Encrypt"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h));
     if (go) {
         if (HashPin(lockEncPin, eng.settings.lockSalt) != eng.settings.lockHash) {
             lockEncErr = T("Wrong PIN - try again");
@@ -366,7 +366,7 @@ void App::DrawLockSetPopup() {
     ImGui::SetNextItemWidth(w);
     ImGui::InputTextWithHint("##pin2", T("The same PIN again"), &lockNew2, ImGuiInputTextFlags_Password | ImGuiInputTextFlags_CallbackCharFilter, digits);
     if (!lockSetErr.empty()) ImGui::TextColored(ImVec4(0.95f, 0.45f, 0.4f, 1), "%s", lockSetErr.c_str());
-    if (ImGui::Button(T("Save"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h))) {
+    if (ui::FitButton(T("Save"), ImVec2(mobile ? ImGui::GetContentRegionAvail().x * 0.5f : 0, h))) {
         if (lockNew1.size() < 4 || lockNew1.size() > 12) {
             lockSetErr = T("4 - 12 digits.");
         } else if (lockNew1 != lockNew2) {

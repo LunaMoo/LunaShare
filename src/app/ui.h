@@ -3,6 +3,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "engine.h"
@@ -14,6 +15,9 @@
 // where each movie was left (ui_movies.cpp): key = its path (or "lib:<id>" for a contact's file)
 bool UpdateIsNewer(const std::string& tag, const std::string& mine);  // ("v1.6.0" vs "1.5.5")
 void UpdateShutdown();
+void UpdateCleanup();                        // (start: the files an update replaced)
+void UpdateWaitForOld(const std::string& pid);  // (start with --after-update <pid>: until the old one is gone)
+void UpdateRestartIfReady();                 // (main's end: an update installed - its new version starts)
 void DrawPin(ImDrawList* dl, ImVec2 c, float size, ImU32 col);  // a pushpin mark
 bool LockOn(const ls::Settings& s);
 void RevealPath(const std::string& p);  // the file manager at this folder (or the folder of this file)
@@ -106,6 +110,12 @@ public:
     std::string lockEntry, lockPhraseBuf, lockNew1, lockNew2, lockSetErr, lockEncPin, lockEncErr;
     bool lockEncOpen = false;
     void UpdateCheckNow();
+    void UpdateInstall();
+    void DrawWhyOffline();  // (chat header: "why?" next to "offline")
+    std::string whyPeer;
+    std::unordered_map<std::string, float> msgH;  // a chat's messages: their heights (DrawMessages)
+    std::string msgHPeer;
+    float msgHW = 0;
     void DrawUpdatePopup();
     std::string updateTag, updateUrl, updateNotes;
     bool updateOpen = false, updateAsked = false;
@@ -534,7 +544,12 @@ private:
     std::vector<std::string> pendingForward;  // messages' text to pass on (with pendingSend: their files)
     bool pendingShareText = false;            // pendingForward is text shared with LunaShare (not forwarded)
     // sending files from the app: photos made smaller first when that's on (on a thread), then SendPaths
-    void SendFilesUI(const std::string& peer, const std::vector<std::string>& paths);
+    void SendFilesUI(const std::string& peer, const std::vector<std::string>& paths, bool asked = false, bool waitWifi = false);
+    void DrawMeteredAsk();
+    std::string meteredPeer;
+    std::vector<std::string> meteredPaths;
+    int64_t meteredBytes = 0;
+    bool meteredOpen = false;
     void ForwardMessages(const std::string& peer, const std::vector<std::string>& mids);
     void DrawPinnedBar(const std::string& peer);  // the chat's pinned messages (a tap goes there, the next tap to the next)
     void DrawStarredPopup();                      // all starred messages

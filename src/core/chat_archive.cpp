@@ -6,6 +6,7 @@
 #include <ctime>
 #include <set>
 
+#include "diag.h"
 #include "engine.h"
 #include "platform.h"
 
@@ -259,6 +260,36 @@ void Engine::AskHistory(const std::string& keyArg) {
     Emit({EventType::Info, key, ""});
 }
 
+// A new phone or computer on my account: every chat from my other devices (they're the same person - no asking there)
+int Engine::AskAllHistory() {
+    auto lk = Lock();
+    int asked = 0;
+    for (auto& d : MyOtherDevices())
+        if (QueueToPeer(d, Msg::HistoryAsk, {{"chat", "*"}})) asked++;
+    return asked;
+}
+
+// all my chats to a device of mine that asked (in parts, each chat as AnswerHistoryAsk sends one)
+void Engine::SendAllHistoryTo(const std::string& dev) {
+    int sent = 0;
+    for (auto& [key, cv] : chats) {
+        if (cv.messages.empty()) continue;
+        const auto& v = cv.messages;
+        size_t per = 300;
+        for (size_t i = 0; i < v.size(); i += per) {
+            std::vector<ChatMessage> part(v.begin() + (long)i, v.begin() + (long)std::min(i + per, v.size()));
+            json arr = json::array();
+            for (auto& m : part)
+                if (m.kind != MsgKind::System) arr.push_back(ToJson(m));
+            bool last = i + per >= v.size();
+            QueueToPeer(dev, Msg::HistoryData,
+                        KeyField(key, {{"chat", key}, {"msgs", arr}, {"files", HistoryFiles(part)}, {"last", last}, {"from", MyAccount()}}));
+        }
+        sent++;
+    }
+    DIAG("history: all %d chats to my device %s", sent, dev.substr(0, 8).c_str());
+}
+
 void Engine::AnswerHistoryAsk(const std::string& dev, const std::string& chat, bool send) {
     auto lk = Lock();
     auto it = std::find_if(historyAsks.begin(), historyAsks.end(), [&](const HistoryAsk& a) { return a.dev == dev && a.key == chat; });
@@ -291,6 +322,10 @@ void Engine::HandleHistory(const std::shared_ptr<Connection>& c, Msg type, const
     auto dv = devices.find(dev);
     if (dv == devices.end()) return;
     bool mine = dv->second.accountPub == MyAccount();  // (my other device: the same chats, the same sides)
+    if (type == Msg::HistoryAsk && mine && !MyAccount().empty() && j.value("chat", "") == "*") {
+        SendAllHistoryTo(dev);  // (a new device of mine: everything, as it is here)
+        return;
+    }
     std::string key = j.contains("gid") ? FrameKey(c, j) : mine ? j.value("chat", "") : ChatKey(dev);
     if (key.empty() || (mine && !IsContactKey(key) && !IsGroupKey(key) && !devices.count(key))) return;
     if (type == Msg::HistoryAsk) {

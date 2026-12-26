@@ -832,11 +832,11 @@ static void RtCall(Engine& X, Engine& Y, const std::string& idY, bool onX, bool 
         e->ApplySettings(s);
     }
     std::atomic<int> voiceX{0}, voiceY{0}, videoY{0};
-    X.onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 60 && d[0] == 1) voiceX++; };
-    Y.onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) {
+    X.SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 60 && d[0] == 1) voiceX++; });
+    Y.SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) {
         if (n == 60 && d[0] == 1) voiceY++;
         if (n == 1500 && d[0] == 2 && d[1] == 1) videoY++;
-    };
+    });
     uint64_t cid = X.StartCall(idY);
     CHECK(cid != 0, "%s: call started", what);
     CHECK(WaitFor([&] { auto l = Y.Lock(); return Y.call.state == CallState::IncomingRinging && Y.call.id == cid; }, 5000), "%s: ringing", what);
@@ -864,12 +864,134 @@ static void RtCall(Engine& X, Engine& Y, const std::string& idY, bool onX, bool 
     X.EndCall();
     CHECK(WaitFor([&] { auto l = Y.Lock(); return Y.call.state == CallState::None; }, 3000), "%s: ended", what);
     CHECK(!X.CallRtStats(st) && !Y.CallRtStats(st), "%s: channel gone with the call", what);
-    X.onMedia = nullptr;
-    Y.onMedia = nullptr;
+    X.SetMediaHook(nullptr);
+    Y.SetMediaHook(nullptr);
+    std::this_thread::sleep_for(std::chrono::milliseconds(150));  // (a call of it already under way ends)
 }
 
 // one device dialing another on two of its addresses at once (a PC on Wi-Fi and cable, a VPN, docker - or a QR code
 // why a connection doesn't come up, in words for the user (the chat header, adding by QR code)
+static void TestMessageFingerprint() {
+    printf("[a message's fingerprint: every field changes it (Save keeps the JSON of unchanged ones)]\n");
+    ChatMessage b;
+    b.mid = "m1";
+    b.text = "hello";
+    uint64_t f0 = MessageFingerprint(b);
+    int same = 0;
+    std::vector<std::function<void(ChatMessage&)>> changes = {
+        [](ChatMessage& m) { m.mid = "m2"; }, [](ChatMessage& m) { m.outgoing = true; }, [](ChatMessage& m) { m.ts = 5; },
+        [](ChatMessage& m) { m.kind = MsgKind::Files; }, [](ChatMessage& m) { m.text = "hellO"; }, [](ChatMessage& m) { m.tids = {7}; },
+        [](ChatMessage& m) { m.batch = 3; }, [](ChatMessage& m) { m.delivered = true; }, [](ChatMessage& m) { m.myReaction = "x"; },
+        [](ChatMessage& m) { m.theirReaction = "x"; }, [](ChatMessage& m) { m.reactionSent = false; }, [](ChatMessage& m) { m.pendingTo = {"d"}; },
+        [](ChatMessage& m) { m.mailedTo = {"d"}; }, [](ChatMessage& m) { m.from = "@a"; }, [](ChatMessage& m) { m.read = true; },
+        [](ChatMessage& m) { m.readSent = false; }, [](ChatMessage& m) { m.replyTo = "r"; }, [](ChatMessage& m) { m.replyText = "r"; },
+        [](ChatMessage& m) { m.edited = 1; }, [](ChatMessage& m) { m.editPending = true; }, [](ChatMessage& m) { m.mentions = {"@a"}; },
+        [](ChatMessage& m) { m.forwarded = true; }, [](ChatMessage& m) { m.pinned = true; }, [](ChatMessage& m) { m.pinTs = 1; },
+        [](ChatMessage& m) { m.starred = true; }, [](ChatMessage& m) { m.fromDev = "d"; }, [](ChatMessage& m) { m.pollQ = "q"; },
+        [](ChatMessage& m) { m.pollOpts = {"a"}; }, [](ChatMessage& m) { m.pollMulti = true; },
+        [](ChatMessage& m) { m.votes["@a"].opts = {1}; }, [](ChatMessage& m) { m.votes["@a"].ts = 1; }, [](ChatMessage& m) { m.expires = 9; },
+    };
+    for (auto& c : changes) {
+        ChatMessage m = b;
+        c(m);
+        if (MessageFingerprint(m) == f0) same++;
+    }
+    CHECK(same == 0, "%d change(s) didn't change it", same);
+    ChatMessage a1 = b, a2 = b;  // (no run-together: "ab"+"c" isn't "a"+"bc")
+    a1.replyTo = "ab", a1.replyText = "c";
+    a2.replyTo = "a", a2.replyText = "bc";
+    CHECK(MessageFingerprint(a1) != MessageFingerprint(a2), "the lengths count");
+}
+
+static void TestAllHistory() {
+    printf("[a new device of mine: every chat, all of it (linking brings the newest 2,000; restoring from the phrase none)]\n");
+    auto A = MakeEngine("allh_a", 48600, false, false, false, false);
+    auto B = MakeEngine("allh_b", 48610, false, false, false, false);
+    auto A2 = MakeEngine("allh_a2", 48620, false, false, false, false);
+    std::string idA = A->settings.deviceId, idB = B->settings.deviceId, idA2 = A2->settings.deviceId;
+    A->ConnectAddress("127.0.0.1", B->boundPort);
+    CHECK(WaitFor([&] { return A->IsConnected(idB) && !A->MyAccount().empty() && !B->MyAccount().empty(); }, 8000), "A and B");
+    std::string kb;
+    {
+        auto l = A->Lock();
+        kb = A->ChatKey(idB);
+        auto& cv = A->chats[kb];
+        cv.peer = kb;
+        for (int i = 0; i < 2500; i++) {
+            ChatMessage m;
+            m.mid = "old" + std::to_string(i);
+            m.ts = NowMs() - (2500 - i) * 1000LL;
+            m.text = "old message " + std::to_string(i);
+            m.outgoing = i % 2;
+            cv.messages.push_back(m);
+        }
+    }
+    auto count = [&](Engine& e) {
+        auto l = e.Lock();
+        auto it = e.chats.find(kb);
+        int n = 0;
+        if (it != e.chats.end())
+            for (auto& m : it->second.messages) n += m.text.rfind("old message ", 0) == 0;
+        return n;
+    };
+    // linked: the newest 2,000 come with the link, "Bring my chats" brings the rest
+    A2->ConnectAddress("127.0.0.1", A->boundPort);
+    CHECK(WaitFor([&] { return A->IsConnected(idA2); }, 5000), "the new device connects");
+    A->LinkDevice(idA2);
+    CHECK(WaitFor([&] {
+        for (auto& e : A2->PopEvents())
+            if (e.type == EventType::LinkRequest) return true;
+        return false;
+    }, 3000), "link asked");
+    A2->AnswerLink(idA, true);
+    CHECK(WaitFor([&] { return A2->MyAccount() == A->MyAccount() && count(*A2) >= 2000; }, 8000), "linked, with the newest (%d)", count(*A2));
+    CHECK(WaitFor([&] { return A->IsConnected(idA2) && A2->IsConnected(idA); }, 6000), "connected again");
+    CHECK(A2->AskAllHistory() == 1, "asked my other device");
+    CHECK(WaitFor([&] { return count(*A2) == 2500; }, 15000), "every message now (%d of 2500)", count(*A2));
+    // a phone lost: the phrase on a new one, then my computer connects - the chats come by themselves
+    std::string phrase = A->RecoveryPhrase();
+    auto A3 = MakeEngine("allh_a3", 48630, false, false, false, false);
+    std::string err;
+    CHECK(A3->RestoreFromPhrase(phrase, &err), "restored from the phrase (%s)", err.c_str());
+    CHECK(count(*A3) == 0, "nothing yet");
+    A3->ConnectAddress("127.0.0.1", A->boundPort);
+    CHECK(WaitFor([&] { return count(*A3) == 2500; }, 20000), "my chats came from my computer (%d of 2500)", count(*A3));
+    A->Stop();
+    B->Stop();
+    A2->Stop();
+    A3->Stop();
+}
+
+static void TestLowPower() {
+    printf("[a phone asleep: a ping a minute, and the connection stays]\n");
+    auto P = MakeEngine("lowp", 48580, false, false);
+    auto Q = MakeEngine("lowq", 48590, false, false);
+    std::string idP = P->settings.deviceId, idQ = Q->settings.deviceId;
+    P->ConnectAddress("127.0.0.1", Q->boundPort);
+    CHECK(WaitFor([&] { return P->IsConnected(idQ) && Q->IsConnected(idP); }, 8000), "connected");
+    Q->SetLowPower(true);  // (the screen goes off on Q)
+    auto lastRecv = [&](Engine& e, const std::string& peer) {
+        auto c = e.ReadyConn(peer);
+        return c ? c->lastRecv.load() : (int64_t)0;
+    };
+    std::this_thread::sleep_for(std::chrono::seconds(3));  // (the last 5 s pings are through)
+    int64_t p0 = lastRecv(*P, idQ), q0 = lastRecv(*Q, idP);
+    std::this_thread::sleep_for(std::chrono::seconds(32));  // longer than the usual 25 s without a word
+    CHECK(P->IsConnected(idQ) && Q->IsConnected(idP), "still connected past 25 s of quiet");
+    CHECK(lastRecv(*P, idQ) == p0 && lastRecv(*Q, idP) == q0, "and quiet: no pings either way meanwhile");
+    P->SendChat(P->ChatKey(idQ), "wake up");
+    CHECK(WaitFor([&] {
+        auto l = Q->Lock();
+        for (auto& m : Q->chats[Q->ChatKey(idP)].messages) if (m.text == "wake up") return true;
+        return false;
+    }, 3000), "a message still gets there at once");
+    Q->SetLowPower(false);
+    int64_t t0 = SteadyMs();
+    CHECK(WaitFor([&] { return lastRecv(*Q, idP) > t0; }, 7000), "awake: pings every 5 s again");
+    P->Stop();
+    Q->Stop();
+}
+
 static void TestTyping() {
     printf("[... is writing]\n");
     auto P = MakeEngine("typep", 48560, false, false);
@@ -967,8 +1089,8 @@ static void TestBadNetwork() {
     P->ConnectAddress("127.0.0.1", Q->boundPort);
     CHECK(WaitFor([&] { return P->IsConnected(idQ) && Q->IsConnected(idP); }, 5000), "connected");
     std::atomic<int> mediaP{0}, mediaQ{0};
-    P->onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'q') mediaP++; };
-    Q->onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'p') mediaQ++; };
+    P->SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'q') mediaP++; });
+    Q->SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'p') mediaQ++; });
     uint64_t cid = P->StartCall(idQ);
     CHECK(WaitFor([&] { auto l = Q->Lock(); return Q->call.state == CallState::IncomingRinging; }, 5000), "ringing");
     Q->AcceptCall();
@@ -1180,7 +1302,7 @@ static void TestSlowLink() {
     Q->AcceptCall();
     CHECK(WaitFor([&] { auto l = P->Lock(); return P->call.state == CallState::Active; }, 5000), "call on");
     std::atomic<int> media{0};
-    Q->onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'p') media++; };
+    Q->SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'p') media++; });
     // while the file fills the link: messages both ways, voice-sized packets each 20 ms
     int sent = 0;
     int64_t worst = 0;
@@ -1294,6 +1416,9 @@ int main() {
     TestParallelDial();
     TestConnReasons();
     TestTyping();
+    TestAllHistory();
+    TestMessageFingerprint();
+    TestLowPower();
     TestRemovedWhileApart();
     if (getenv("LUNASHARE_TEST_DIAL_ONLY")) return g_fail ? 1 : 0;
     TestBadNetwork();
@@ -1983,24 +2108,24 @@ int main() {
             std::atomic<int> audioB{0}, audioC{0}, audioA{0}, frameB{0}, frameC{0}, keyAskA{0}, endedA{0};
             std::set<int> streamsB;
             std::mutex sm;
-            A->onMedia = [&](uint64_t, int s, const uint8_t* d, size_t n) {
+            A->SetMediaHook([&](uint64_t, int s, const uint8_t* d, size_t n) {
                 if (n >= 2 && d[0] == 2 && d[1] == 2) keyAskA++;
                 if (n && d[0] == 1) audioA++;
                 (void)s;
-            };
-            B->onMedia = [&](uint64_t, int s, const uint8_t* d, size_t n) {
+            });
+            B->SetMediaHook([&](uint64_t, int s, const uint8_t* d, size_t n) {
                 if (n && d[0] == 1) {
                     audioB++;
                     std::lock_guard<std::mutex> l(sm);
                     streamsB.insert(s);
                 }
                 if (n >= 2 && d[0] == 2 && d[1] == 1) frameB++;
-            };
-            C->onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) {
+            });
+            C->SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) {
                 if (n && d[0] == 1) audioC++;
                 if (n >= 2 && d[0] == 2 && d[1] == 1) frameC++;
-            };
-            A->onMediaStreamEnd = [&](int) { endedA++; };
+            });
+            A->SetStreamEndHook([&](int) { endedA++; });
             uint64_t cid = A->StartCall(gk, "video");
             CHECK(cid != 0, "group call started");
             auto ringing = [&](Engine& e) { auto l = e.Lock(); return e.call.state == CallState::IncomingRinging && e.call.group == gk && e.call.id == cid; };
@@ -2078,9 +2203,10 @@ int main() {
                 CHECK(logged, "noted in the group");
             }
             for (Engine* e : {A.get(), B.get(), C.get()}) {
-                e->onMedia = nullptr;
-                e->onMediaStreamEnd = nullptr;
+                e->SetMediaHook(nullptr);
+                e->SetStreamEndHook(nullptr);
             }
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));  // (a call of it already under way ends)
         }
         // a stranger can't post into the group, members can't remove each other
         C->LeaveGroup(gk);
@@ -3321,11 +3447,11 @@ int main() {
             std::string hk = X->CreateGroup("hub", {"@" + Y->MyAccount(), "@" + Z->MyAccount()});
             CHECK(WaitFor([&] { auto l = Y->Lock(); auto l2 = Z->Lock(); return Y->GroupOf(hk) && Z->GroupOf(hk); }, 3000), "group");
             std::atomic<int> audioY{0}, audioZ{0}, bigY{0};
-            Y->onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) {
+            Y->SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) {
                 if (n && d[0] == 1) audioY++;
                 if (n == 50000 && d[0] == 2 && d[1] == 1 && d[49999] == 0x5A) bigY++;
-            };
-            Z->onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) { if (n && d[0] == 1) audioZ++; };
+            });
+            Z->SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) { if (n && d[0] == 1) audioZ++; });
             uint64_t cid = X->StartCall(hk, "video");
             {
                 auto l = X->Lock();
@@ -3360,8 +3486,9 @@ int main() {
             CHECK(WaitFor([&] { return peersOf(*X) == 1 && peersOf(*Y) == 1; }, 5000), "someone leaves");
             Y->EndCall();
             X->EndCall();
-            Y->onMedia = nullptr;
-            Z->onMedia = nullptr;
+            Y->SetMediaHook(nullptr);
+            Z->SetMediaHook(nullptr);
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));  // (a call of it already under way ends)
             Z->Stop();
             Y->Stop();
             X->Stop();
@@ -3432,8 +3559,8 @@ int main() {
         P->ConnectAddress("127.0.0.1", Q->boundPort);
         CHECK(WaitFor([&] { return P->IsConnected(idQ); }, 5000), "connected");
         std::atomic<int> gotP{0}, gotQ{0};
-        P->onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'q') gotP++; };
-        Q->onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'p') gotQ++; };
+        P->SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'q') gotP++; });
+        Q->SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'p') gotQ++; });
         auto startCall = [&](bool rt) {
             for (auto* e : {P.get(), Q.get()}) {
                 auto lk = e->Lock();
@@ -3469,6 +3596,7 @@ int main() {
             // 1. it drops and comes back: the call goes on, on both sides, and the media with it
             uint64_t cid = startCall(rt);
             CHECK(mediaFlows(), "%s: media before the drop", how);
+            P->testNoDialUntil = Q->testNoDialUntil = SteadyMs() + 700;  // (back after a moment, not at once: the wait is seen)
             P->DropConnectionTo(idQ);
             uint64_t id;
             int64_t lost;
@@ -3491,6 +3619,7 @@ int main() {
         // 2. it drops and the other side hangs up meanwhile: once connected again, it ends here too
         {
             startCall(false);
+            P->testNoDialUntil = Q->testNoDialUntil = SteadyMs() + 1000;
             P->DropConnectionTo(idQ);
             uint64_t id;
             int64_t lost;
@@ -3530,8 +3659,8 @@ int main() {
         CHECK(P->PeerHasCap(idQ, "voice") && !P->PeerHasCap(idN, "voice"), "capabilities exchanged");
         CHECK(P->StartCall(idN) == 0, "cannot call a device without the module");
         std::atomic<int> gotP{0}, gotQ{0};
-        P->onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'q') gotP++; };
-        Q->onMedia = [&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'p') gotQ++; };
+        P->SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'q') gotP++; });
+        Q->SetMediaHook([&](uint64_t, int, const uint8_t* d, size_t n) { if (n == 3 && d[0] == 'p') gotQ++; });
         uint64_t cid = P->StartCall(idQ);
         CHECK(cid != 0, "call started");
         CHECK(WaitFor([&] { auto l = Q->Lock(); return Q->call.state == CallState::IncomingRinging && Q->call.id == cid; }, 3000), "ringing");

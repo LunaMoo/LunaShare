@@ -50,6 +50,9 @@ void PushAccent(bool on = true);
 void PopAccent();
 ImU32 ColOk();
 ImU32 ColWarn();
+bool LinkText(const char* label);
+bool FitButton(const char* label, ImVec2 size);  // a button whose text gets a little smaller rather than cut (fixed widths)
+bool ComboFit(const char* label, int* current, const char* items);  // a combo at least as wide as its longest item  // a word that acts as a button: accent colour, underlined when hovered
 ImU32 ColErr();
 ImU32 ColMuted();
 ImVec4 MutedText();

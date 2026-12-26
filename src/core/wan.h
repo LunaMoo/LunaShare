@@ -78,6 +78,7 @@ public:
     bool Start(const Config& cfg, OnPeers onPeers, OnSocket onSocket);
     void Stop();
     bool Running() const { return running_; }
+    void SetLowPower(bool on) { lowPower_ = on; }  // (asleep: tell the server where this is every 25 s, not 15)
     void Connect(const std::string& peerId);  // asks the server to coordinate a hole punch
     void UpdateName(const std::string& name);
     std::string Status();
@@ -120,6 +121,7 @@ private:
     void Loop();
     void SetStatus(const std::string& s);
     std::atomic<bool> running_{false};
+    std::atomic<bool> lowPower_{false};
     std::atomic<int> sessions_{0};
     std::thread thread_;
     std::mutex lifeM_;  // Start / Stop one at a time (see Mdns)
